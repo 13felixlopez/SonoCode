@@ -9,7 +9,8 @@ public enum CardTheme
 {
     Midnight = 0,
     EditorialPaper = 1,
-    NeonCyan = 2
+    NeonCyan = 2,
+    TattooStencil = 3
 }
 
 public sealed record SpectralData(

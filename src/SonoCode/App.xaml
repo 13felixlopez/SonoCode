@@ -137,6 +137,18 @@
                 <Setter Property="Padding" Value="6,8" />
                 <Setter Property="LineBreakMode" Value="WordWrap" />
             </Style>
+
+            <!-- Danger / Stop Recording Button -->
+            <Style TargetType="Button" x:Key="DangerButton">
+                <Setter Property="BackgroundColor" Value="{StaticResource DangerRed}" />
+                <Setter Property="TextColor" Value="#FFFFFF" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="MinimumHeightRequest" Value="48" />
+                <Setter Property="Padding" Value="12,12" />
+                <Setter Property="LineBreakMode" Value="WordWrap" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

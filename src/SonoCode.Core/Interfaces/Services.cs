@@ -4,7 +4,13 @@ namespace SonoCode.Core.Interfaces;
 
 public interface IAudioProcessor
 {
-    Task<ProcessedAudio> ProcessAudioFileAsync(string filePath, string? displayName = null, CancellationToken cancellationToken = default);
+    Task<int> GetAudioDurationMsAsync(string filePath, CancellationToken cancellationToken = default);
+    Task<ProcessedAudio> ProcessAudioFileAsync(
+        string filePath,
+        string? displayName = null,
+        int? trimStartMs = null,
+        int? trimEndMs = null,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IAudioPlayer : IDisposable
@@ -18,6 +24,7 @@ public interface IAudioPlayer : IDisposable
     event EventHandler<bool>? PlayingStateChanged;
 
     Task LoadAsync(byte[] audioBytes, AudioFormat format, CancellationToken cancellationToken = default);
+    Task LoadFileAsync(string filePath, CancellationToken cancellationToken = default);
     void Play();
     void Pause();
     void Stop();
@@ -27,4 +34,22 @@ public interface IAudioPlayer : IDisposable
 public interface IGallerySaver
 {
     Task<string> SavePngToGalleryAsync(byte[] pngBytes, string fileName, CancellationToken cancellationToken = default);
+}
+
+public interface IAudioRecorder : IDisposable
+{
+    bool IsRecording { get; }
+    TimeSpan Elapsed { get; }
+
+    event EventHandler<TimeSpan>? ElapsedChanged;
+    event EventHandler<string>? MaxDurationReached;
+
+    Task StartRecordingAsync(CancellationToken cancellationToken = default);
+    Task<string?> StopRecordingAsync(CancellationToken cancellationToken = default);
+    void CancelRecording();
+}
+
+public interface IUserNotifier
+{
+    void ShowNotification(string message);
 }

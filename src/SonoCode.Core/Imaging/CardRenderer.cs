@@ -21,6 +21,14 @@ public static class CardRenderer
         using var surface = SKSurface.Create(new SKImageInfo(SonoCodeConstants.CardWidth, SonoCodeConstants.CardHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         var canvas = surface.Canvas;
 
+        if (theme == CardTheme.TattooStencil)
+        {
+            RenderTattooStencil(canvas, spectralData, cleanTitle);
+            using var tattooImg = surface.Snapshot();
+            using var tattooPng = tattooImg.Encode(SKEncodedImageFormat.Png, 100);
+            return tattooPng.ToArray();
+        }
+
         // Background gradient
         using (var bgPaint = new SKPaint { IsAntialias = true })
         {
@@ -70,6 +78,56 @@ public static class CardRenderer
         using var image = surface.Snapshot();
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+    }
+
+    private static void RenderTattooStencil(SKCanvas canvas, SpectralData spectralData, string title)
+    {
+        // Pure white clean canvas — ready for tattoo stencil transfer
+        canvas.Clear(SKColors.White);
+
+        var inkColor = new SKColor(0x0A, 0x0A, 0x0A);
+
+        // Minimal fine-line top title + duration (no heavy boxes or clutter)
+        var ts = TimeSpan.FromMilliseconds(spectralData.DurationMs);
+        string durationText = $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
+
+        using (var titleFont = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Normal), 36f))
+        using (var durFont = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Normal), 26f))
+        using (var inkPaint = new SKPaint { Color = inkColor, IsAntialias = true })
+        using (var fineLine = new SKPaint { Color = inkColor, StrokeWidth = 2f, IsAntialias = true })
+        {
+            canvas.DrawText(title, 96f, 210f, titleFont, inkPaint);
+            canvas.DrawText(durationText, SonoCodeConstants.CardWidth - 96f, 210f, SKTextAlign.Right, durFont, inkPaint);
+            canvas.DrawLine(96f, 238f, SonoCodeConstants.CardWidth - 96f, 238f, fineLine);
+        }
+
+        // Hero Fine-Line Tattoo Soundwave (96 crisp black vertical lines, pure ink on white)
+        float innerLeft = 96f;
+        float innerWidth = SonoCodeConstants.CardWidth - 192f;
+        float centerY = 565f;
+        float maxHalfHeight = 250f;
+        var bars = spectralData.WaveformBars;
+        int count = bars.Length > 0 ? bars.Length : SonoCodeConstants.WaveformBars;
+        float slot = innerWidth / count;
+        float barWidth = Math.Max(3.5f, slot * 0.48f);
+
+        using (var axisPaint = new SKPaint { Color = inkColor, StrokeWidth = 2.2f, IsAntialias = true })
+        using (var barPaint = new SKPaint { Color = inkColor, IsAntialias = true })
+        {
+            canvas.DrawLine(innerLeft, centerY, innerLeft + innerWidth, centerY, axisPaint);
+
+            for (int i = 0; i < count; i++)
+            {
+                float amp = i < bars.Length ? Math.Clamp(bars[i], 0.05f, 1f) : 0.1f;
+                float halfH = Math.Max(8f, amp * maxHalfHeight);
+                float x = innerLeft + i * slot + (slot - barWidth) / 2f;
+                var rect = new SKRect(x, centerY - halfH, x + barWidth, centerY + halfH);
+                canvas.DrawRoundRect(rect, barWidth / 2f, barWidth / 2f, barPaint);
+            }
+        }
+
+        // Scannable Tattooable Spectral Band (pure black ink on white, inverted polarity)
+        SpectralBandCodec.DrawSpectralRegion(canvas, spectralData, inkOnLight: true);
     }
 
     private static void DrawHeader(SKCanvas canvas, string title, int durationMs, ThemePalette palette, byte[]? logoPngBytes)

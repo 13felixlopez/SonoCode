@@ -10,19 +10,40 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 {
     private readonly IAudioProcessor _audioProcessor;
     private readonly IAudioPlayer _audioPlayer;
+    private readonly IAudioRecorder _audioRecorder;
     private readonly IGallerySaver _gallerySaver;
+    private readonly IUserNotifier _userNotifier;
     private readonly SonoCodeEngine _engine;
 
     private ProcessedAudio? _currentAudio;
     private byte[]? _currentCardPng;
     private byte[]? _cachedLogoBytes;
 
+    // Pending file for trimming (> 90s)
+    private string? _pendingTrimFilePath;
+    private string? _pendingTrimFileName;
+
     [ObservableProperty] private string _cardTitle = string.Empty;
-    [ObservableProperty] private CardTheme _selectedTheme = CardTheme.Midnight;
+    [ObservableProperty] private CardTheme _selectedTheme = CardTheme.TattooStencil;
     [ObservableProperty] private ImageSource? _cardPreview;
     [ObservableProperty] private bool _hasCard;
     [ObservableProperty] private bool _isBusy;
-    [ObservableProperty] private string _statusMessage = "Sube un audio de hasta 90 segundos para generar tu Tarjeta Sonora.";
+    [ObservableProperty] private bool _isRecording;
+    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 01:30";
+    [ObservableProperty] private double _recordingProgress;
+
+    // Trim state (> 90s audio)
+    [ObservableProperty] private bool _isTrimming;
+    [ObservableProperty] private double _trimTotalSeconds = 120;
+    [ObservableProperty] private double _trimMaxStartSeconds = 115;
+    [ObservableProperty] private double _trimStartSeconds;
+    [ObservableProperty] private double _trimMaxDurationSeconds = 90;
+    [ObservableProperty] private double _trimDurationSeconds = 90;
+    [ObservableProperty] private string _trimSummaryLabel = string.Empty;
+    [ObservableProperty] private string _trimStartLabel = "00:00";
+    [ObservableProperty] private string _trimDurationLabel = "90 s";
+
+    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 90 segundos para generar tu diseño tatuable y escaneable.";
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _durationLabel = "00:00";
@@ -30,15 +51,21 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [ObservableProperty] private double _playbackProgress;
     [ObservableProperty] private string _cardSizeInfo = string.Empty;
 
+    public bool ShowEmptyState => !HasCard && !IsTrimming && !IsRecording;
+
     public CreateViewModel(
         IAudioProcessor audioProcessor,
         IAudioPlayer audioPlayer,
+        IAudioRecorder audioRecorder,
         IGallerySaver gallerySaver,
+        IUserNotifier userNotifier,
         SonoCodeEngine engine)
     {
         _audioProcessor = audioProcessor;
         _audioPlayer = audioPlayer;
+        _audioRecorder = audioRecorder;
         _gallerySaver = gallerySaver;
+        _userNotifier = userNotifier;
         _engine = engine;
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
@@ -47,11 +74,42 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _audioPlayer.PositionChanged += (_, pos) =>
             MainThread.BeginInvokeOnMainThread(() =>
             {
+                if (IsTrimming)
+                {
+                    double endSec = TrimStartSeconds + TrimDurationSeconds;
+                    if (pos.TotalSeconds >= endSec)
+                    {
+                        _audioPlayer.Pause();
+                    }
+                    return;
+                }
+
                 PositionLabel = FormatTime(pos);
                 var dur = _audioPlayer.Duration.TotalMilliseconds;
                 PlaybackProgress = dur > 0 ? Math.Clamp(pos.TotalMilliseconds / dur, 0, 1) : 0;
             });
+
+        _audioRecorder.ElapsedChanged += (_, elapsed) =>
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                var clamped = elapsed.TotalMilliseconds > SonoCodeConstants.MaxDurationMs
+                    ? TimeSpan.FromMilliseconds(SonoCodeConstants.MaxDurationMs)
+                    : elapsed;
+                RecordingElapsedLabel = $"{FormatTime(clamped)} / 01:30";
+                RecordingProgress = Math.Clamp(clamped.TotalMilliseconds / SonoCodeConstants.MaxDurationMs, 0, 1);
+            });
+
+        _audioRecorder.MaxDurationReached += (_, recordedPath) =>
+            MainThread.BeginInvokeOnMainThread(async () =>
+            {
+                IsRecording = false;
+                await ProcessRecordedFileAsync(recordedPath);
+            });
     }
+
+    partial void OnHasCardChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
+    partial void OnIsTrimmingChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
+    partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
 
     partial void OnSelectedThemeChanged(CardTheme value)
     {
@@ -59,10 +117,34 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             _ = RegenerateCardAsync();
     }
 
+    partial void OnTrimStartSecondsChanged(double value)
+    {
+        double remaining = Math.Max(5, TrimTotalSeconds - value);
+        TrimMaxDurationSeconds = Math.Min(SonoCodeConstants.MaxDurationSeconds, remaining);
+        if (TrimDurationSeconds > TrimMaxDurationSeconds)
+            TrimDurationSeconds = TrimMaxDurationSeconds;
+        UpdateTrimLabels();
+    }
+
+    partial void OnTrimDurationSecondsChanged(double value)
+    {
+        UpdateTrimLabels();
+    }
+
+    private void UpdateTrimLabels()
+    {
+        var startTs = TimeSpan.FromSeconds(Math.Max(0, TrimStartSeconds));
+        var endTs = TimeSpan.FromSeconds(Math.Min(TrimTotalSeconds, TrimStartSeconds + TrimDurationSeconds));
+        var totalTs = TimeSpan.FromSeconds(TrimTotalSeconds);
+        TrimStartLabel = FormatTime(startTs);
+        TrimDurationLabel = $"{(int)Math.Round(TrimDurationSeconds)} s";
+        TrimSummaryLabel = $"Fragmento: {FormatTime(startTs)} → {FormatTime(endTs)} ({(int)Math.Round(TrimDurationSeconds)} s de {FormatTime(totalTs)})";
+    }
+
     [RelayCommand]
     private async Task PickAudioAsync()
     {
-        if (IsBusy) return;
+        if (IsBusy || IsRecording) return;
 
         try
         {
@@ -73,7 +155,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
             var result = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = "Selecciona un audio (máx. 90 segundos)",
+                PickerTitle = "Selecciona un audio (si dura más de 90 s podrás recortarlo)",
                 FileTypes = audioFileType
             });
 
@@ -82,33 +164,51 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
             IsBusy = true;
             IsError = false;
-            StatusMessage = "Analizando audio y generando Tarjeta Sonora...";
+            CleanupPendingTrimFile();
+            IsTrimming = false;
             _audioPlayer.Stop();
+            StatusMessage = "Leyendo archivo de audio...";
 
-            // Copy to local cache path so MediaExtractor can always access it
             var ext = Path.GetExtension(result.FileName);
             if (string.IsNullOrWhiteSpace(ext)) ext = ".m4a";
             var tempInput = Path.Combine(FileSystem.CacheDirectory, $"sonocode_in_{Guid.NewGuid():N}{ext}");
 
+            await using (var src = await result.OpenReadAsync())
+            await using (var dst = File.Create(tempInput))
+            {
+                await src.CopyToAsync(dst);
+            }
+
+            int durationMs = await _audioProcessor.GetAudioDurationMsAsync(tempInput);
+            if (durationMs <= 0)
+            {
+                try { File.Delete(tempInput); } catch { }
+                throw new InvalidDataException("No se pudo leer la duración del audio. Verifica que el archivo sea válido.");
+            }
+
+            if (durationMs > SonoCodeConstants.MaxDurationMs)
+            {
+                // Enter interactive Trim mode instead of rejecting!
+                _pendingTrimFilePath = tempInput;
+                _pendingTrimFileName = result.FileName;
+                TrimTotalSeconds = durationMs / 1000.0;
+                TrimMaxStartSeconds = Math.Max(1, TrimTotalSeconds - 5);
+                TrimStartSeconds = 0;
+                TrimMaxDurationSeconds = SonoCodeConstants.MaxDurationSeconds;
+                TrimDurationSeconds = SonoCodeConstants.MaxDurationSeconds;
+                UpdateTrimLabels();
+
+                await _audioPlayer.LoadFileAsync(tempInput);
+                HasCard = false;
+                IsTrimming = true;
+                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 90 s quieres usar.";
+                return;
+            }
+
             try
             {
-                await using (var src = await result.OpenReadAsync())
-                await using (var dst = File.Create(tempInput))
-                {
-                    await src.CopyToAsync(dst);
-                }
-
-                var processed = await _audioProcessor.ProcessAudioFileAsync(tempInput, result.FileName);
-                _currentAudio = processed;
-                CardTitle = processed.SuggestedTitle;
-                DurationLabel = FormatTime(TimeSpan.FromMilliseconds(processed.DurationMs));
-                PositionLabel = "00:00";
-                PlaybackProgress = 0;
-
-                await _audioPlayer.LoadAsync(processed.CompressedAudioBytes, processed.Format);
-                await RegenerateCardAsync();
-
-                StatusMessage = "Tarjeta Sonora lista. Guárdala o compártela como archivo PNG.";
+                StatusMessage = "Analizando audio y generando Tarjeta Sonora...";
+                await ProcessAudioPathInternalAsync(tempInput, result.FileName);
             }
             finally
             {
@@ -128,6 +228,183 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void PreviewTrimSegment()
+    {
+        if (!IsTrimming) return;
+
+        if (_audioPlayer.IsPlaying)
+        {
+            _audioPlayer.Pause();
+        }
+        else
+        {
+            _audioPlayer.Seek(TimeSpan.FromSeconds(TrimStartSeconds));
+            _audioPlayer.Play();
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConfirmTrimAsync()
+    {
+        if (!IsTrimming || string.IsNullOrEmpty(_pendingTrimFilePath) || IsBusy)
+            return;
+
+        try
+        {
+            IsBusy = true;
+            IsError = false;
+            _audioPlayer.Stop();
+            StatusMessage = "Recortando fragmento y generando Tarjeta Sonora...";
+
+            int startMs = (int)Math.Round(TrimStartSeconds * 1000.0);
+            int endMs = (int)Math.Round((TrimStartSeconds + TrimDurationSeconds) * 1000.0);
+            var filePath = _pendingTrimFilePath;
+            var fileName = _pendingTrimFileName ?? "Audio recortado.m4a";
+
+            IsTrimming = false;
+            await ProcessAudioPathInternalAsync(filePath, fileName, startMs, endMs);
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            CleanupPendingTrimFile();
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelTrim()
+    {
+        _audioPlayer.Stop();
+        IsTrimming = false;
+        CleanupPendingTrimFile();
+        IsError = false;
+        StatusMessage = "Recorte cancelado. Sube otro audio o graba uno nuevo.";
+    }
+
+    [RelayCommand]
+    private async Task StartRecordingAsync()
+    {
+        if (IsBusy || IsRecording) return;
+
+        try
+        {
+            var micStatus = await Permissions.CheckStatusAsync<Permissions.Microphone>();
+            if (micStatus != PermissionStatus.Granted)
+            {
+                micStatus = await Permissions.RequestAsync<Permissions.Microphone>();
+                if (micStatus != PermissionStatus.Granted)
+                {
+                    IsError = true;
+                    StatusMessage = "Se necesita permiso de micrófono para grabar audio. También puedes subir un archivo.";
+                    return;
+                }
+            }
+
+            _audioPlayer.Stop();
+            IsTrimming = false;
+            CleanupPendingTrimFile();
+            IsError = false;
+            RecordingElapsedLabel = "00:00 / 01:30";
+            RecordingProgress = 0;
+
+            await _audioRecorder.StartRecordingAsync();
+            IsRecording = true;
+            StatusMessage = "Grabando audio (máximo 90 segundos)...";
+        }
+        catch (Exception ex)
+        {
+            IsRecording = false;
+            IsError = true;
+            StatusMessage = $"No se pudo iniciar la grabación: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopRecordingAsync()
+    {
+        if (!IsRecording) return;
+
+        try
+        {
+            IsRecording = false;
+            var recordedPath = await _audioRecorder.StopRecordingAsync();
+            if (string.IsNullOrEmpty(recordedPath))
+            {
+                IsError = true;
+                StatusMessage = "La grabación fue demasiado corta. Intenta grabar al menos 1 segundo.";
+                return;
+            }
+
+            await ProcessRecordedFileAsync(recordedPath);
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"Error al detener la grabación: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void CancelRecording()
+    {
+        if (!IsRecording) return;
+        _audioRecorder.CancelRecording();
+        IsRecording = false;
+        RecordingProgress = 0;
+        RecordingElapsedLabel = "00:00 / 01:30";
+        IsError = false;
+        StatusMessage = "Grabación cancelada.";
+    }
+
+    private async Task ProcessRecordedFileAsync(string recordedPath)
+    {
+        try
+        {
+            IsBusy = true;
+            IsError = false;
+            StatusMessage = "Procesando grabación y generando Tarjeta Sonora...";
+
+            var defaultTitle = $"Grabación {DateTime.Now:HH:mm}";
+            await ProcessAudioPathInternalAsync(recordedPath, $"{defaultTitle}.m4a");
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            if (File.Exists(recordedPath))
+                try { File.Delete(recordedPath); } catch { }
+            IsBusy = false;
+        }
+    }
+
+    private async Task ProcessAudioPathInternalAsync(
+        string filePath,
+        string displayName,
+        int? trimStartMs = null,
+        int? trimEndMs = null)
+    {
+        var processed = await _audioProcessor.ProcessAudioFileAsync(filePath, displayName, trimStartMs, trimEndMs);
+        _currentAudio = processed;
+        CardTitle = processed.SuggestedTitle;
+        DurationLabel = FormatTime(TimeSpan.FromMilliseconds(processed.DurationMs));
+        PositionLabel = "00:00";
+        PlaybackProgress = 0;
+
+        await _audioPlayer.LoadAsync(processed.CompressedAudioBytes, processed.Format);
+        await RegenerateCardAsync();
+
+        StatusMessage = "Diseño listo. Puedes guardarlo en tu galería o cambiar de estilo.";
+    }
+
+    [RelayCommand]
     private async Task ApplyTitleAsync()
     {
         if (_currentAudio is not null && !IsBusy)
@@ -139,6 +416,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     {
         SelectedTheme = themeName switch
         {
+            "TattooStencil" => CardTheme.TattooStencil,
             "EditorialPaper" => CardTheme.EditorialPaper,
             "NeonCyan" => CardTheme.NeonCyan,
             _ => CardTheme.Midnight
@@ -148,7 +426,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void TogglePlay()
     {
-        if (!HasCard) return;
+        if (!HasCard || IsRecording || IsTrimming) return;
         if (_audioPlayer.IsPlaying)
             _audioPlayer.Pause();
         else
@@ -158,7 +436,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SavePngAsync()
     {
-        if (_currentCardPng is null || IsBusy) return;
+        if (_currentCardPng is null || IsBusy || IsRecording) return;
 
         try
         {
@@ -167,12 +445,15 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             var safeTitle = SanitizeFileName(string.IsNullOrWhiteSpace(CardTitle) ? "SonoCode" : CardTitle);
             var fileName = $"SonoCode_{safeTitle}_{DateTime.Now:yyyyMMdd_HHmmss}.png";
             var savedPath = await _gallerySaver.SavePngToGalleryAsync(_currentCardPng, fileName);
-            StatusMessage = $"Guardado en {savedPath}";
+
+            StatusMessage = $"¡Imagen guardada con éxito en {savedPath}!";
+            _userNotifier.ShowNotification($"Imagen guardada en {savedPath}");
         }
         catch (Exception ex)
         {
             IsError = true;
             StatusMessage = $"No se pudo guardar: {ex.Message}";
+            _userNotifier.ShowNotification("Error al guardar la imagen.");
         }
         finally
         {
@@ -183,7 +464,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SharePngAsync()
     {
-        if (_currentCardPng is null || IsBusy) return;
+        if (_currentCardPng is null || IsBusy || IsRecording) return;
 
         try
         {
@@ -216,7 +497,8 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo));
         _currentCardPng = pngBytes;
         HasCard = true;
-        CardSizeInfo = $"PNG HD • {pngBytes.Length / 1024.0:0.0} KB • Audio original embebido";
+        var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta HD";
+        CardSizeInfo = $"{styleLabel} • {pngBytes.Length / 1024.0:0.0} KB • Audio embebido";
         CardPreview = ImageSource.FromStream(() => new MemoryStream(pngBytes));
     }
 
@@ -239,6 +521,16 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void CleanupPendingTrimFile()
+    {
+        if (!string.IsNullOrEmpty(_pendingTrimFilePath) && File.Exists(_pendingTrimFilePath))
+        {
+            try { File.Delete(_pendingTrimFilePath); } catch { }
+        }
+        _pendingTrimFilePath = null;
+        _pendingTrimFileName = null;
+    }
+
     private static string FormatTime(TimeSpan ts) => $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
 
     private static string SanitizeFileName(string name)
@@ -248,5 +540,10 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         return clean.Length > 24 ? clean[..24] : clean;
     }
 
-    public void Dispose() => _audioPlayer.Dispose();
+    public void Dispose()
+    {
+        CleanupPendingTrimFile();
+        _audioRecorder.Dispose();
+        _audioPlayer.Dispose();
+    }
 }

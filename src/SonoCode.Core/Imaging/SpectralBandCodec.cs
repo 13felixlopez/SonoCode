@@ -20,13 +20,22 @@ public static class SpectralBandCodec
     public static readonly SKPoint CanonicalBL = new(RegionLeft + FiducialMargin + FiducialSize / 2f, RegionTop + RegionHeight - FiducialMargin - FiducialSize / 2f); // (126, 1334)
     public static readonly SKPoint CanonicalBR = new(RegionLeft + RegionWidth - FiducialMargin - FiducialSize / 2f, RegionTop + RegionHeight - FiducialMargin - FiducialSize / 2f); // (954, 1334)
 
-    // 4-level high-contrast luminance palette (approx luma: 26, 98, 174, 246)
+    // 4-level high-contrast luminance palette (dark theme: approx luma 26, 98, 174, 246)
     public static readonly SKColor[] LevelColors =
     [
         new SKColor(0x16, 0x1B, 0x26), // Level 0 - dark
         new SKColor(0x36, 0x62, 0x9C), // Level 1 - low
         new SKColor(0x38, 0xC6, 0xD9), // Level 2 - mid
         new SKColor(0xF2, 0xFA, 0xFF)  // Level 3 - bright
+    ];
+
+    // 4-level inverted ink-on-light palette for Tattoo Stencil (approx luma 255, 180, 96, 12)
+    public static readonly SKColor[] TattooLevelColors =
+    [
+        new SKColor(0xFF, 0xFF, 0xFF), // Level 0 - skin/paper (empty)
+        new SKColor(0xB4, 0xB4, 0xB4), // Level 1 - fine stipple
+        new SKColor(0x60, 0x60, 0x60), // Level 2 - medium ink
+        new SKColor(0x0A, 0x0A, 0x0A)  // Level 3 - solid black ink
     ];
 
     public const int MetadataSlots = 16; // 4 calibration + 8 duration bits + 4 checksum bits
@@ -46,22 +55,24 @@ public static class SpectralBandCodec
         return (byte)(((d ^ 0xA5) + (d >> 4)) & 0x0F);
     }
 
-    public static void DrawSpectralRegion(SKCanvas canvas, SpectralData data)
+    public static void DrawSpectralRegion(SKCanvas canvas, SpectralData data, bool inkOnLight = false)
     {
-        // High-contrast dark scanner module container
         var regionRect = new SKRect(RegionLeft, RegionTop, RegionLeft + RegionWidth, RegionTop + RegionHeight);
-        using (var bgPaint = new SKPaint { Color = new SKColor(0x0B, 0x10, 0x1B), IsAntialias = true })
-        using (var borderPaint = new SKPaint { Color = new SKColor(0x1E, 0x29, 0x3B), Style = SKPaintStyle.Stroke, StrokeWidth = 2f, IsAntialias = true })
+        if (!inkOnLight)
         {
+            using var bgPaint = new SKPaint { Color = new SKColor(0x0B, 0x10, 0x1B), IsAntialias = true };
+            using var borderPaint = new SKPaint { Color = new SKColor(0x1E, 0x29, 0x3B), Style = SKPaintStyle.Stroke, StrokeWidth = 2f, IsAntialias = true };
             canvas.DrawRoundRect(regionRect, 20f, 20f, bgPaint);
             canvas.DrawRoundRect(regionRect, 20f, 20f, borderPaint);
         }
 
-        // Draw 4 concentric fiducials (white outer -> black ring -> white center)
-        DrawFiducial(canvas, CanonicalTL);
-        DrawFiducial(canvas, CanonicalTR);
-        DrawFiducial(canvas, CanonicalBL);
-        DrawFiducial(canvas, CanonicalBR);
+        // Draw 4 concentric fiducials
+        DrawFiducial(canvas, CanonicalTL, inkOnLight);
+        DrawFiducial(canvas, CanonicalTR, inkOnLight);
+        DrawFiducial(canvas, CanonicalBL, inkOnLight);
+        DrawFiducial(canvas, CanonicalBR, inkOnLight);
+
+        var palette = inkOnLight ? TattooLevelColors : LevelColors;
 
         // Draw calibration & metadata row
         int durationSec = data.DurationSeconds;
@@ -92,7 +103,10 @@ public static class SpectralBandCodec
                 level = ((checksum >> bitIndex) & 1) == 1 ? (byte)3 : (byte)0;
             }
 
-            using var paint = new SKPaint { Color = LevelColors[level], IsAntialias = false };
+            if (inkOnLight && level == 0)
+                continue; // Leave paper/skin clean
+
+            using var paint = new SKPaint { Color = palette[level], IsAntialias = false };
             var rect = new SKRect(
                 center.X - slotWidthPx * 0.42f,
                 center.Y - slotHeightPx * 0.45f,
@@ -121,7 +135,10 @@ public static class SpectralBandCodec
                 var center = MapQuad(CanonicalTL, CanonicalTR, CanonicalBL, CanonicalBR, u, v);
 
                 byte level = (byte)Math.Clamp(data.SpectralGrid[c, b], (byte)0, (byte)3);
-                cellPaint.Color = LevelColors[level];
+                if (inkOnLight && level == 0)
+                    continue; // Leave paper/skin clean
+
+                cellPaint.Color = palette[level];
 
                 var rect = new SKRect(
                     center.X - cellW * 0.44f,
@@ -147,14 +164,32 @@ public static class SpectralBandCodec
         // Build grayscale luminance map
         var luma = ToLuminanceBuffer(bitmap, out int width, out int height);
 
-        // 1) Try locating fiducials automatically across the image
+        // 1) Try standard polarity (light bars on dark panel)
+        if (TryDecodeLumaBuffer(luma, width, height, out spectralData))
+            return true;
+
+        // 2) Try inverted polarity (black ink on white paper / skin — Tattoo Stencil)
+        var inverted = new byte[luma.Length];
+        for (int i = 0; i < luma.Length; i++)
+            inverted[i] = (byte)(255 - luma[i]);
+
+        if (TryDecodeLumaBuffer(inverted, width, height, out spectralData))
+            return true;
+
+        error = "No se detectó una tarjeta SonoCode reconocible en esta imagen.";
+        return false;
+    }
+
+    private static bool TryDecodeLumaBuffer(byte[] luma, int width, int height, out SpectralData? spectralData)
+    {
+        spectralData = null;
+
         if (TryFindFiducials(luma, width, height, out var tl, out var tr, out var bl, out var br))
         {
             if (TrySampleQuad(luma, width, height, tl, tr, bl, br, out spectralData))
                 return true;
         }
 
-        // 2) Fallback: if image has exact card aspect ratio (~1080x1500), try canonical scaled coordinates directly
         float aspect = (float)width / height;
         float expectedAspect = (float)SonoCodeConstants.CardWidth / SonoCodeConstants.CardHeight;
         if (Math.Abs(aspect - expectedAspect) < 0.08f)
@@ -170,22 +205,21 @@ public static class SpectralBandCodec
                 return true;
         }
 
-        error = "No se detectó una tarjeta SonoCode reconocible en esta imagen.";
         return false;
     }
 
-    private static void DrawFiducial(SKCanvas canvas, SKPoint center)
+    private static void DrawFiducial(SKCanvas canvas, SKPoint center, bool inkOnLight)
     {
-        float halfOuter = FiducialSize / 2f;      // 21 px -> 42x42 white
-        float halfMid = FiducialSize * 0.34f;     // ~14.3 px -> ~28.6x28.6 black
-        float halfInner = FiducialSize * 0.19f;   // ~8 px -> 16x16 white
+        float halfOuter = FiducialSize / 2f;      // 21 px -> 42x42
+        float halfMid = FiducialSize * 0.34f;     // ~14.3 px -> ~28.6x28.6
+        float halfInner = FiducialSize * 0.19f;   // ~8 px -> 16x16
 
-        using var white = new SKPaint { Color = SKColors.White, IsAntialias = false };
-        using var black = new SKPaint { Color = SKColors.Black, IsAntialias = false };
+        using var primary = new SKPaint { Color = inkOnLight ? new SKColor(0x0A, 0x0A, 0x0A) : SKColors.White, IsAntialias = false };
+        using var contrast = new SKPaint { Color = inkOnLight ? SKColors.White : SKColors.Black, IsAntialias = false };
 
-        canvas.DrawRect(center.X - halfOuter, center.Y - halfOuter, halfOuter * 2f, halfOuter * 2f, white);
-        canvas.DrawRect(center.X - halfMid, center.Y - halfMid, halfMid * 2f, halfMid * 2f, black);
-        canvas.DrawRect(center.X - halfInner, center.Y - halfInner, halfInner * 2f, halfInner * 2f, white);
+        canvas.DrawRect(center.X - halfOuter, center.Y - halfOuter, halfOuter * 2f, halfOuter * 2f, primary);
+        canvas.DrawRect(center.X - halfMid, center.Y - halfMid, halfMid * 2f, halfMid * 2f, contrast);
+        canvas.DrawRect(center.X - halfInner, center.Y - halfInner, halfInner * 2f, halfInner * 2f, primary);
     }
 
     private static bool TrySampleQuad(

@@ -27,6 +27,7 @@ public class CardRoundTripTests
     [InlineData(CardTheme.Midnight)]
     [InlineData(CardTheme.EditorialPaper)]
     [InlineData(CardTheme.NeonCyan)]
+    [InlineData(CardTheme.TattooStencil)]
     public void EncodeAndDecode_FullPng_RecoversOriginalAudioHd(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
@@ -46,6 +47,7 @@ public class CardRoundTripTests
     [InlineData(CardTheme.Midnight)]
     [InlineData(CardTheme.EditorialPaper)]
     [InlineData(CardTheme.NeonCyan)]
+    [InlineData(CardTheme.TattooStencil)]
     public void Decode_StrippedPng_FallsBackToVisualSynthesisAndRecoversDuration(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
@@ -96,6 +98,39 @@ public class CardRoundTripTests
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
         Assert.Equal(8_000, decoded.DurationMs);
+    }
+
+    [Fact]
+    public void Decode_TattooStencilOnSimulatedWarmSkinToneJpeg_RecoversVisualAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 11_000, freqHz: 523.25f);
+        var cardPng = engine.EncodeCard(audio, "Tatuaje", CardTheme.TattooStencil);
+
+        // Simulate photographed tattoo on warm skin tone (beige tint + slight contrast loss + JPEG)
+        using var orig = SKBitmap.Decode(cardPng);
+        using var resized = orig.Resize(new SKImageInfo(720, 1000), new SKSamplingOptions(SKFilterMode.Linear));
+        using var surface = SKSurface.Create(new SKImageInfo(720, 1000));
+        using (var paint = new SKPaint())
+        {
+            paint.ColorFilter = SKColorFilter.CreateColorMatrix(
+            [
+                0.86f, 0, 0, 0, 18f / 255f,
+                0, 0.74f, 0, 0, 14f / 255f,
+                0, 0, 0.62f, 0, 12f / 255f,
+                0, 0, 0, 1, 0
+            ]);
+            surface.Canvas.DrawBitmap(resized, 0, 0, paint);
+        }
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(11_000, decoded.DurationMs);
     }
 
     [Fact]

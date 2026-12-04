@@ -37,6 +37,22 @@ public sealed class AndroidAudioPlayer : IAudioPlayer
         await File.WriteAllBytesAsync(filePath, audioBytes, cancellationToken);
         _tempFilePath = filePath;
 
+        PreparePlayerForFile(filePath);
+    }
+
+    public Task LoadFileAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            throw new FileNotFoundException("Archivo de audio no encontrado.", filePath);
+
+        ReleasePlayer();
+        // Do not assign _tempFilePath so caller-owned file is not deleted
+        PreparePlayerForFile(filePath);
+        return Task.CompletedTask;
+    }
+
+    private void PreparePlayerForFile(string filePath)
+    {
         var player = new MediaPlayer();
         player.SetDataSource(filePath);
         player.Prepare();

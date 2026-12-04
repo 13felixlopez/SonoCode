@@ -23,6 +23,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<IAudioProcessor, AndroidAudioProcessor>();
         builder.Services.AddSingleton<IGallerySaver, AndroidGallerySaver>();
         builder.Services.AddTransient<IAudioPlayer, AndroidAudioPlayer>();
+        builder.Services.AddTransient<IAudioRecorder, AndroidAudioRecorder>();
+        builder.Services.AddSingleton<IUserNotifier, AndroidUserNotifier>();
 
         // ViewModels & Pages
         builder.Services.AddTransient<CreateViewModel>();

@@ -12,35 +12,52 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
     private const int TargetAnalysisSampleRate = 16000;
     private const int CompactAacBitrate = 32000; // 32 kbps mono (~360 KB for 90s)
 
+    public Task<int> GetAudioDurationMsAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => ReadDurationMs(filePath), cancellationToken);
+    }
+
     public Task<ProcessedAudio> ProcessAudioFileAsync(
         string filePath,
         string? displayName = null,
+        int? trimStartMs = null,
+        int? trimEndMs = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.Run(() => ProcessInternal(filePath, displayName, cancellationToken), cancellationToken);
+        return Task.Run(() => ProcessInternal(filePath, displayName, trimStartMs, trimEndMs, cancellationToken), cancellationToken);
     }
 
-    private static ProcessedAudio ProcessInternal(string filePath, string? displayName, CancellationToken ct)
+    private static ProcessedAudio ProcessInternal(
+        string filePath,
+        string? displayName,
+        int? trimStartMs,
+        int? trimEndMs,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             throw new FileNotFoundException("No se encontró el archivo de audio seleccionado.", filePath);
 
-        int durationMs = ReadDurationMs(filePath);
-        if (durationMs <= 0)
+        int totalDurationMs = ReadDurationMs(filePath);
+        if (totalDurationMs <= 0)
             throw new InvalidDataException("No se pudo leer la duración del audio. Verifica que el archivo sea válido.");
 
-        if (durationMs > SonoCodeConstants.MaxDurationMs)
+        bool isTrimmed = trimStartMs.HasValue || trimEndMs.HasValue;
+        int startMs = Math.Clamp(trimStartMs ?? 0, 0, Math.Max(0, totalDurationMs - 500));
+        int endMs = Math.Clamp(trimEndMs ?? totalDurationMs, startMs + 500, totalDurationMs);
+        int effectiveDurationMs = endMs - startMs;
+
+        if (effectiveDurationMs > SonoCodeConstants.MaxDurationMs)
         {
             throw new InvalidOperationException(
-                $"El audio dura {durationMs / 1000.0:0.0} segundos. El máximo permitido es {SonoCodeConstants.MaxDurationSeconds} segundos.");
+                $"El fragmento seleccionado dura {effectiveDurationMs / 1000.0:0.0} segundos. El máximo permitido es {SonoCodeConstants.MaxDurationSeconds} segundos.");
         }
 
         ct.ThrowIfCancellationRequested();
 
-        // Decode PCM mono downsampled to 16 kHz for fast waveform + FFT analysis
-        var (pcmMono, sampleRate) = DecodeToPcmMono(filePath, TargetAnalysisSampleRate, ct);
+        // Decode PCM mono (only the selected range if trimmed) downsampled to 16 kHz
+        var (pcmMono, sampleRate) = DecodeToPcmMono(filePath, TargetAnalysisSampleRate, startMs, endMs, ct);
         if (pcmMono.Length == 0)
-            throw new InvalidDataException("No se pudieron decodificar muestras de audio del archivo.");
+            throw new InvalidDataException("No se pudieron decodificar muestras de audio del fragmento seleccionado.");
 
         var originalBytes = File.ReadAllBytes(filePath);
         var detectedFormat = AudioFormatExtensions.FromFileName(displayName ?? filePath);
@@ -50,15 +67,15 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
         byte[] embedBytes;
         CoreAudioFormat embedFormat;
 
-        // If already compact (<= 600 KB) and not raw WAV, embed original bytes directly for maximum fidelity
-        if (originalBytes.Length <= SonoCodeConstants.MaxDirectEmbedBytes && detectedFormat != CoreAudioFormat.Wav)
+        // If NOT trimmed, already compact (<= 600 KB) and not raw WAV, embed original bytes directly
+        if (!isTrimmed && originalBytes.Length <= SonoCodeConstants.MaxDirectEmbedBytes && detectedFormat != CoreAudioFormat.Wav)
         {
             embedBytes = originalBytes;
             embedFormat = detectedFormat;
         }
         else
         {
-            // Compress locally to compact AAC (.m4a) using Android MediaCodec + MediaMuxer
+            // Compress the (possibly trimmed) PCM segment to compact AAC (.m4a)
             try
             {
                 embedBytes = EncodePcmToM4aAac(pcmMono, sampleRate, ct);
@@ -66,7 +83,6 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
             }
             catch
             {
-                // Fallback to original bytes if AAC encoder is unavailable on emulator
                 embedBytes = originalBytes;
                 embedFormat = detectedFormat;
             }
@@ -79,7 +95,7 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
         return new ProcessedAudio(
             SuggestedTitle: suggestedTitle,
             Format: embedFormat,
-            DurationMs: durationMs,
+            DurationMs: effectiveDurationMs,
             CompressedAudioBytes: embedBytes,
             PcmSamplesMono: pcmMono,
             PcmSampleRate: sampleRate);
@@ -93,7 +109,12 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
         return int.TryParse(durationStr, out int ms) ? ms : 0;
     }
 
-    private static (float[] samples, int sampleRate) DecodeToPcmMono(string filePath, int targetRate, CancellationToken ct)
+    private static (float[] samples, int sampleRate) DecodeToPcmMono(
+        string filePath,
+        int targetRate,
+        int startMs,
+        int endMs,
+        CancellationToken ct)
     {
         using var extractor = new MediaExtractor();
         extractor.SetDataSource(filePath);
@@ -119,6 +140,13 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
             throw new InvalidDataException("El archivo no contiene una pista de audio compatible.");
 
         extractor.SelectTrack(audioTrackIndex);
+        long startUs = startMs * 1000L;
+        long endUs = endMs * 1000L;
+        if (startUs > 0)
+        {
+            extractor.SeekTo(startUs, MediaExtractorSeekTo.PreviousSync);
+        }
+
         int srcSampleRate = trackFormat.ContainsKey(MediaFormat.KeySampleRate)
             ? trackFormat.GetInteger(MediaFormat.KeySampleRate)
             : 44100;
@@ -150,14 +178,14 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
                         if (inBuffer is not null)
                         {
                             int sampleSize = extractor.ReadSampleData(inBuffer, 0);
-                            if (sampleSize < 0)
+                            long pts = extractor.SampleTime;
+                            if (sampleSize < 0 || (endUs > 0 && pts > endUs))
                             {
                                 codec.QueueInputBuffer(inIndex, 0, 0, 0, MediaCodecBufferFlags.EndOfStream);
                                 inputDone = true;
                             }
                             else
                             {
-                                long pts = extractor.SampleTime;
                                 codec.QueueInputBuffer(inIndex, 0, sampleSize, pts, MediaCodecBufferFlags.None);
                                 extractor.Advance();
                             }
@@ -169,7 +197,9 @@ public sealed class AndroidAudioProcessor : IAudioProcessor
                 if (outIndex >= 0)
                 {
                     var outBuffer = codec.GetOutputBuffer(outIndex);
-                    if (outBuffer is not null && bufferInfo.Size > 0)
+                    if (outBuffer is not null && bufferInfo.Size > 0 &&
+                        bufferInfo.PresentationTimeUs >= startUs - 50_000 &&
+                        (endUs <= 0 || bufferInfo.PresentationTimeUs <= endUs + 50_000))
                     {
                         outBuffer.Position(bufferInfo.Offset);
                         var chunk = new byte[bufferInfo.Size];

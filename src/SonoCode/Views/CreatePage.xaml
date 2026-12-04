@@ -13,14 +13,71 @@
             <!-- Standardized Branded Header -->
             <controls:SonoHeaderView
                 SectionBadge="ESTUDIO"
-                Subtitle="Sube un audio de hasta 90 segundos para crear su Tarjeta Sonora PNG." />
+                Subtitle="Sube o graba un audio de hasta 90 segundos para crear su Tarjeta Sonora PNG." />
 
-            <!-- Primary CTA -->
-            <Button Text="Subir audio (máx. 90 seg)"
-                    Style="{StaticResource PrimaryButton}"
-                    Command="{Binding PickAudioCommand}"
-                    IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                    SemanticProperties.Description="Seleccionar archivo de audio de hasta 90 segundos" />
+            <!-- Primary Actions (Upload or Record — hidden while actively recording) -->
+            <Grid ColumnDefinitions="*,*"
+                  ColumnSpacing="10"
+                  IsVisible="{Binding IsRecording, Converter={StaticResource InvertedBoolConverter}}">
+                <Button Text="Subir audio"
+                        Style="{StaticResource PrimaryButton}"
+                        Command="{Binding PickAudioCommand}"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 90 segundos" />
+                <Button Grid.Column="1"
+                        Text="Grabar audio"
+                        Style="{StaticResource SecondaryButton}"
+                        Command="{Binding StartRecordingCommand}"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Grabar audio con el micrófono hasta 90 segundos" />
+            </Grid>
+
+            <!-- Live Recording Panel (shown only while recording) -->
+            <Border IsVisible="{Binding IsRecording}"
+                    BackgroundColor="#241219"
+                    Stroke="{StaticResource DangerRed}"
+                    StrokeThickness="1.5"
+                    StrokeShape="RoundRectangle 16"
+                    Padding="14">
+                <VerticalStackLayout Spacing="12">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalOptions="Center">
+                        <BoxView WidthRequest="12"
+                                 HeightRequest="12"
+                                 CornerRadius="6"
+                                 Color="{StaticResource DangerRed}"
+                                 VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               Text="GRABANDO"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               CharacterSpacing="1"
+                               TextColor="#FCA5A5"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="2"
+                               Text="{Binding RecordingElapsedLabel}"
+                               FontSize="14"
+                               FontAttributes="Bold"
+                               TextColor="{StaticResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+
+                    <ProgressBar Progress="{Binding RecordingProgress}"
+                                 ProgressColor="{StaticResource DangerRed}"
+                                 BackgroundColor="#3F1D28" />
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Button Text="Detener y crear"
+                                Style="{StaticResource DangerButton}"
+                                Command="{Binding StopRecordingCommand}"
+                                SemanticProperties.Description="Detener grabación y crear tarjeta sonora" />
+                        <Button Grid.Column="1"
+                                Text="Cancelar"
+                                Style="{StaticResource SecondaryButton}"
+                                Command="{Binding CancelRecordingCommand}"
+                                SemanticProperties.Description="Cancelar grabación actual" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
 
             <!-- Semantic Status / Error Banner -->
             <Border BackgroundColor="{Binding IsError, Converter={StaticResource BoolToStatusBackgroundConverter}}"
@@ -44,8 +101,84 @@
                 </Grid>
             </Border>
 
-            <!-- Crafted Empty State (hidden once card is generated) -->
-            <Border IsVisible="{Binding HasCard, Converter={StaticResource InvertedBoolConverter}}"
+            <!-- Interactive Trim Panel (shown when uploaded audio > 90s) -->
+            <Border IsVisible="{Binding IsTrimming}"
+                    BackgroundColor="{StaticResource BgCard}"
+                    Stroke="{StaticResource AccentCyan}"
+                    StrokeThickness="1.5"
+                    StrokeShape="RoundRectangle 16"
+                    Padding="14">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="RECORTAR AUDIO (MÁX. 90 SEG)"
+                           FontSize="12"
+                           FontAttributes="Bold"
+                           CharacterSpacing="0.8"
+                           TextColor="{StaticResource AccentCyan}" />
+
+                    <Label Text="{Binding TrimSummaryLabel}"
+                           FontSize="14"
+                           FontAttributes="Bold"
+                           LineBreakMode="WordWrap" />
+
+                    <!-- Start position slider -->
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Inicio del fragmento"
+                                   FontSize="12"
+                                   TextColor="{StaticResource TextSecondary}" />
+                            <Label Grid.Column="1"
+                                   Text="{Binding TrimStartLabel}"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{StaticResource AccentCyan}" />
+                        </Grid>
+                        <Slider Minimum="0"
+                                Maximum="{Binding TrimMaxStartSeconds}"
+                                Value="{Binding TrimStartSeconds}"
+                                MinimumTrackColor="{StaticResource AccentCyan}"
+                                MaximumTrackColor="{StaticResource BgElevated}"
+                                ThumbColor="{StaticResource AccentCyan}" />
+                    </VerticalStackLayout>
+
+                    <!-- Duration slider (5s .. 90s) -->
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Duración del fragmento"
+                                   FontSize="12"
+                                   TextColor="{StaticResource TextSecondary}" />
+                            <Label Grid.Column="1"
+                                   Text="{Binding TrimDurationLabel}"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{StaticResource AccentCyan}" />
+                        </Grid>
+                        <Slider Minimum="5"
+                                Maximum="{Binding TrimMaxDurationSeconds}"
+                                Value="{Binding TrimDurationSeconds}"
+                                MinimumTrackColor="{StaticResource AccentViolet}"
+                                MaximumTrackColor="{StaticResource BgElevated}"
+                                ThumbColor="{StaticResource AccentViolet}" />
+                    </VerticalStackLayout>
+
+                    <Button Text="{Binding IsPlaying, Converter={StaticResource PlayPauseTextConverter}, StringFormat='{}{0} fragmento'}"
+                            Style="{StaticResource SecondaryButton}"
+                            Command="{Binding PreviewTrimSegmentCommand}" />
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Button Text="Recortar y crear"
+                                Style="{StaticResource PrimaryButton}"
+                                Command="{Binding ConfirmTrimCommand}"
+                                IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}" />
+                        <Button Grid.Column="1"
+                                Text="Cancelar"
+                                Style="{StaticResource SecondaryButton}"
+                                Command="{Binding CancelTrimCommand}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Crafted Empty State (hidden once card is generated, trimming or recording) -->
+            <Border IsVisible="{Binding ShowEmptyState}"
                     BackgroundColor="{StaticResource BgCard}"
                     Stroke="{StaticResource BorderSubtle}"
                     StrokeThickness="1"
@@ -165,15 +298,23 @@
                                 Command="{Binding ApplyTitleCommand}" />
                     </Grid>
 
-                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-                        <Button Text="Medianoche"
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+                        <Button Text="Tatuaje (Stencil)"
+                                Style="{StaticResource ThemeChipButton}"
+                                BackgroundColor="#FFFFFF"
+                                TextColor="#0A0A0A"
+                                BorderColor="{Binding SelectedTheme, Converter={StaticResource ThemeSelectedBorderConverter}, ConverterParameter=TattooStencil}"
+                                Command="{Binding SelectThemeCommand}"
+                                CommandParameter="TattooStencil" />
+                        <Button Grid.Column="1"
+                                Text="Medianoche"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#162138"
                                 TextColor="#22D3EE"
                                 BorderColor="{Binding SelectedTheme, Converter={StaticResource ThemeSelectedBorderConverter}, ConverterParameter=Midnight}"
                                 Command="{Binding SelectThemeCommand}"
                                 CommandParameter="Midnight" />
-                        <Button Grid.Column="1"
+                        <Button Grid.Row="1"
                                 Text="Papel"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#E2E8F0"
@@ -181,7 +322,8 @@
                                 BorderColor="{Binding SelectedTheme, Converter={StaticResource ThemeSelectedBorderConverter}, ConverterParameter=EditorialPaper}"
                                 Command="{Binding SelectThemeCommand}"
                                 CommandParameter="EditorialPaper" />
-                        <Button Grid.Column="2"
+                        <Button Grid.Row="1"
+                                Grid.Column="1"
                                 Text="Neón"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#0B1F2A"
