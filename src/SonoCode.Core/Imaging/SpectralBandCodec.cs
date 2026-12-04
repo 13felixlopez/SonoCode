@@ -5,11 +5,11 @@ namespace SonoCode.Core.Imaging;
 
 public static class SpectralBandCodec
 {
-    // Fixed canonical layout inside 1080x1500 card
+    // Fixed canonical layout inside 1080x760 unified single-pattern card
     public const float RegionLeft = 90f;
-    public const float RegionTop = 930f;
+    public const float RegionTop = 190f;
     public const float RegionWidth = 900f;
-    public const float RegionHeight = 440f;
+    public const float RegionHeight = 460f;
 
     public const float FiducialSize = 42f;
     public const float FiducialMargin = 15f;
@@ -141,11 +141,12 @@ public static class SpectralBandCodec
                 cellPaint.Color = palette[level];
 
                 var rect = new SKRect(
-                    center.X - cellW * 0.44f,
-                    center.Y - cellH * 0.44f,
-                    center.X + cellW * 0.44f,
-                    center.Y + cellH * 0.44f);
-                canvas.DrawRect(rect, cellPaint);
+                    center.X - cellW * 0.42f,
+                    center.Y - cellH * 0.42f,
+                    center.X + cellW * 0.42f,
+                    center.Y + cellH * 0.42f);
+                float radius = Math.Min(rect.Width, rect.Height) * 0.35f;
+                canvas.DrawRoundRect(rect, radius, radius, cellPaint);
             }
         }
     }

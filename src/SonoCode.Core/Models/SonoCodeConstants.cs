@@ -10,7 +10,7 @@ public static class SonoCodeConstants
     public const byte PayloadVersion = 1;
 
     public const int CardWidth = 1080;
-    public const int CardHeight = 1500;
+    public const int CardHeight = 760;
 
     public const int WaveformBars = 96;
     public const int SpectralColumns = 64;

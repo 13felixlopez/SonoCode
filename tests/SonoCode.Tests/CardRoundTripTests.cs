@@ -73,10 +73,10 @@ public class CardRoundTripTests
         var audio = CreateSyntheticAudio(durationMs: 8_000, freqHz: 880f);
         var cardPng = engine.EncodeCard(audio, "Camara Simulada", CardTheme.Midnight);
 
-        // Simulate camera photo: scale down to 720x1000, apply slight brightness/contrast shift, encode as JPEG 85%
+        // Simulate camera photo: scale down proportionally to 720x507, apply slight brightness/contrast shift, encode as JPEG 85%
         using var orig = SKBitmap.Decode(cardPng);
-        using var resized = orig.Resize(new SKImageInfo(720, 1000), new SKSamplingOptions(SKFilterMode.Linear));
-        using var surface = SKSurface.Create(new SKImageInfo(720, 1000));
+        using var resized = orig.Resize(new SKImageInfo(720, 507), new SKSamplingOptions(SKFilterMode.Linear));
+        using var surface = SKSurface.Create(new SKImageInfo(720, 507));
         using (var paint = new SKPaint())
         {
             // Slight dimming (0.88x) + offset (+8)
@@ -109,8 +109,8 @@ public class CardRoundTripTests
 
         // Simulate photographed tattoo on warm skin tone (beige tint + slight contrast loss + JPEG)
         using var orig = SKBitmap.Decode(cardPng);
-        using var resized = orig.Resize(new SKImageInfo(720, 1000), new SKSamplingOptions(SKFilterMode.Linear));
-        using var surface = SKSurface.Create(new SKImageInfo(720, 1000));
+        using var resized = orig.Resize(new SKImageInfo(720, 507), new SKSamplingOptions(SKFilterMode.Linear));
+        using var surface = SKSurface.Create(new SKImageInfo(720, 507));
         using (var paint = new SKPaint())
         {
             paint.ColorFilter = SKColorFilter.CreateColorMatrix(
