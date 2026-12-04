@@ -4,103 +4,120 @@
              xmlns:vm="clr-namespace:SonoCode.ViewModels"
              x:Class="SonoCode.Views.ScanPage"
              x:DataType="vm:ScanViewModel"
-             Title="Escanear Tarjeta">
+             Title="Escanear">
 
     <ScrollView>
-        <VerticalStackLayout Padding="20" Spacing="16">
+        <VerticalStackLayout Padding="16,12,16,28" Spacing="14">
 
             <!-- Header -->
             <VerticalStackLayout Spacing="4">
-                <Label Text="Reproducir SonoCode" FontSize="22" FontAttributes="Bold" />
-                <Label Text="Sube una tarjeta PNG para audio original HD o escanéala con la cámara en modo offline."
-                       FontSize="13" TextColor="{StaticResource TextSecondary}" />
+                <Label Text="Reproducir tarjeta"
+                       FontSize="20"
+                       FontAttributes="Bold"
+                       SemanticProperties.HeadingLevel="Level1" />
+                <Label Text="Sube un PNG para escuchar el audio original HD o escanéalo con la cámara sin internet."
+                       FontSize="13"
+                       TextColor="{StaticResource TextSecondary}"
+                       LineBreakMode="WordWrap" />
             </VerticalStackLayout>
 
-            <!-- Primary Input Buttons -->
-            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                <Button Text="Subir Imagen"
+            <!-- Two Clear Actions (fit comfortably on 360dp and large text) -->
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <Button Text="Subir PNG"
                         Style="{StaticResource PrimaryButton}"
                         Command="{Binding PickImageCommand}"
-                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}" />
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Subir imagen de tarjeta SonoCode desde el dispositivo" />
                 <Button Grid.Column="1"
-                        Text="Usar Cámara"
+                        Text="Usar cámara"
                         Style="{StaticResource SecondaryButton}"
                         Command="{Binding ScanWithCameraCommand}"
-                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}" />
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Escanear tarjeta SonoCode con la cámara" />
             </Grid>
 
-            <!-- Status Card -->
-            <Border BackgroundColor="{StaticResource BgCard}"
-                    Stroke="{StaticResource BorderSubtle}"
-                    StrokeShape="RoundRectangle 14"
-                    Padding="14">
-                <HorizontalStackLayout Spacing="10" VerticalOptions="Center">
+            <!-- Semantic Status / Error Banner -->
+            <Border BackgroundColor="{Binding IsError, Converter={StaticResource BoolToStatusBackgroundConverter}}"
+                    Stroke="{Binding IsError, Converter={StaticResource BoolToStatusBorderConverter}}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 12"
+                    Padding="12,10">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalOptions="Center">
                     <ActivityIndicator IsRunning="{Binding IsBusy}"
                                        IsVisible="{Binding IsBusy}"
                                        Color="{StaticResource AccentCyan}"
-                                       HeightRequest="22" WidthRequest="22" />
-                    <Label Text="{Binding StatusMessage}"
+                                       HeightRequest="20"
+                                       WidthRequest="20"
+                                       VerticalOptions="Center" />
+                    <Label Grid.Column="1"
+                           Text="{Binding StatusMessage}"
                            FontSize="13"
-                           TextColor="{StaticResource TextSecondary}"
+                           TextColor="{Binding IsError, Converter={StaticResource BoolToStatusTextConverter}}"
                            LineBreakMode="WordWrap"
-                           HorizontalOptions="FillAndExpand" />
-                </HorizontalStackLayout>
+                           VerticalOptions="Center" />
+                </Grid>
             </Border>
 
-            <!-- Decoded Result + Player -->
+            <!-- Decoded Audio Result: Player FIRST for immediate thumb reach -->
             <VerticalStackLayout IsVisible="{Binding HasResult}" Spacing="14">
 
-                <!-- Mode Badge -->
-                <Border BackgroundColor="{Binding ModeBadgeColor}"
-                        StrokeThickness="0"
-                        StrokeShape="RoundRectangle 20"
-                        Padding="14,6"
-                        HorizontalOptions="Start">
-                    <Label Text="{Binding ModeBadgeText}"
-                           FontSize="12"
-                           FontAttributes="Bold"
-                           TextColor="#0B1120" />
-                </Border>
-
-                <!-- Scanned Image Preview -->
                 <Border BackgroundColor="{StaticResource BgCard}"
                         Stroke="{StaticResource BorderSubtle}"
-                        StrokeShape="RoundRectangle 18"
-                        Padding="10">
-                    <Image Source="{Binding ScannedImage}"
-                           Aspect="AspectFit"
-                           HeightRequest="340" />
-                </Border>
-
-                <!-- Audio Player Controls -->
-                <Border BackgroundColor="{StaticResource BgCard}"
-                        Stroke="{StaticResource BorderSubtle}"
+                        StrokeThickness="1"
                         StrokeShape="RoundRectangle 16"
-                        Padding="16">
+                        Padding="14">
                     <VerticalStackLayout Spacing="12">
-                        <Slider Minimum="0"
-                                Maximum="1"
-                                Value="{Binding PlaybackProgress}"
-                                MinimumTrackColor="{StaticResource AccentCyan}"
-                                MaximumTrackColor="{StaticResource BgElevated}"
-                                ThumbColor="{StaticResource AccentCyan}"
-                                DragCompleted="OnSeekDragCompleted" />
 
-                        <Grid ColumnDefinitions="*,Auto">
-                            <Label Text="{Binding PositionLabel}"
-                                   FontSize="12"
-                                   TextColor="{StaticResource TextSecondary}" />
-                            <Label Grid.Column="1"
-                                   Text="{Binding DurationLabel}"
-                                   FontSize="12"
-                                   TextColor="{StaticResource TextSecondary}" />
+                        <!-- Mode Badge -->
+                        <Border BackgroundColor="{Binding ModeBadgeColor}"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="12,5"
+                                HorizontalOptions="Start">
+                            <Label Text="{Binding ModeBadgeText}"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="#07101F" />
+                        </Border>
+
+                        <!-- Transport Controls -->
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalOptions="Center">
+                            <Button Text="{Binding IsPlaying, Converter={StaticResource PlayPauseSymbolConverter}}"
+                                    Style="{StaticResource TransportButton}"
+                                    Command="{Binding TogglePlayCommand}"
+                                    SemanticProperties.Description="{Binding IsPlaying, Converter={StaticResource PlayPauseTextConverter}}" />
+
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Slider Minimum="0"
+                                        Maximum="1"
+                                        Value="{Binding PlaybackProgress}"
+                                        MinimumTrackColor="{StaticResource AccentCyan}"
+                                        MaximumTrackColor="{StaticResource BgElevated}"
+                                        ThumbColor="{StaticResource AccentCyan}"
+                                        DragCompleted="OnSeekDragCompleted"
+                                        SemanticProperties.Description="Progreso de reproducción de audio" />
+
+                                <Grid ColumnDefinitions="*,Auto" Margin="4,-6,4,0">
+                                    <Label Text="{Binding PositionLabel}"
+                                           FontSize="12"
+                                           TextColor="{StaticResource TextSecondary}" />
+                                    <Label Grid.Column="1"
+                                           Text="{Binding DurationLabel}"
+                                           FontSize="12"
+                                           TextColor="{StaticResource TextSecondary}" />
+                                </Grid>
+                            </VerticalStackLayout>
                         </Grid>
 
-                        <Button Text="{Binding IsPlaying, Converter={StaticResource PlayPauseTextConverter}}"
-                                Style="{StaticResource PrimaryButton}"
-                                Command="{Binding TogglePlayCommand}" />
                     </VerticalStackLayout>
                 </Border>
+
+                <!-- Scanned Image Preview (clean, compact, no extra border wall) -->
+                <Image Source="{Binding ScannedImage}"
+                       Aspect="AspectFit"
+                       MaximumHeightRequest="280"
+                       HorizontalOptions="Center"
+                       SemanticProperties.Description="Imagen de la tarjeta SonoCode escaneada" />
 
             </VerticalStackLayout>
 

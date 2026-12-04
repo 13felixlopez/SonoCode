@@ -5,16 +5,24 @@
              x:Class="SonoCode.App">
     <Application.Resources>
         <ResourceDictionary>
+            <!-- Converters -->
             <conv:InvertedBoolConverter x:Key="InvertedBoolConverter" />
             <conv:PlayPauseTextConverter x:Key="PlayPauseTextConverter" />
+            <conv:PlayPauseSymbolConverter x:Key="PlayPauseSymbolConverter" />
+            <conv:BoolToStatusBackgroundConverter x:Key="BoolToStatusBackgroundConverter" />
+            <conv:BoolToStatusBorderConverter x:Key="BoolToStatusBorderConverter" />
+            <conv:BoolToStatusTextConverter x:Key="BoolToStatusTextConverter" />
+            <conv:ThemeSelectedBorderConverter x:Key="ThemeSelectedBorderConverter" />
+
+            <!-- Semantic Color Roles -->
             <Color x:Key="BgPrimary">#0B1120</Color>
             <Color x:Key="BgCard">#131C31</Color>
-            <Color x:Key="BgElevated">#1E293B</Color>
-            <Color x:Key="BorderSubtle">#334155</Color>
+            <Color x:Key="BgElevated">#1B263D</Color>
+            <Color x:Key="BorderSubtle">#25324B</Color>
             <Color x:Key="AccentCyan">#22D3EE</Color>
+            <Color x:Key="AccentCyanPressed">#06B6D4</Color>
             <Color x:Key="AccentViolet">#8B5CF6</Color>
             <Color x:Key="SuccessGreen">#10B981</Color>
-            <Color x:Key="WarningAmber">#F59E0B</Color>
             <Color x:Key="DangerRed">#EF4444</Color>
             <Color x:Key="TextPrimary">#F8FAFC</Color>
             <Color x:Key="TextSecondary">#94A3B8</Color>
@@ -27,22 +35,107 @@
                 <Setter Property="TextColor" Value="{StaticResource TextPrimary}" />
             </Style>
 
+            <!-- Primary CTA Button: 48dp floor, adaptive height, controlled horizontal padding -->
             <Style TargetType="Button" x:Key="PrimaryButton">
                 <Setter Property="BackgroundColor" Value="{StaticResource AccentCyan}" />
-                <Setter Property="TextColor" Value="#0B1120" />
+                <Setter Property="TextColor" Value="#07101F" />
                 <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="FontSize" Value="15" />
                 <Setter Property="CornerRadius" Value="14" />
-                <Setter Property="HeightRequest" Value="50" />
+                <Setter Property="MinimumHeightRequest" Value="48" />
+                <Setter Property="Padding" Value="14,12" />
+                <Setter Property="LineBreakMode" Value="WordWrap" />
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Pressed">
+                                <VisualState.Setters>
+                                    <Setter Property="BackgroundColor" Value="{StaticResource AccentCyanPressed}" />
+                                    <Setter Property="Scale" Value="0.98" />
+                                </VisualState.Setters>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
             </Style>
 
+            <!-- Secondary Button: 48dp floor, clean outlined tonal surface -->
             <Style TargetType="Button" x:Key="SecondaryButton">
                 <Setter Property="BackgroundColor" Value="{StaticResource BgElevated}" />
                 <Setter Property="TextColor" Value="{StaticResource TextPrimary}" />
                 <Setter Property="BorderColor" Value="{StaticResource BorderSubtle}" />
                 <Setter Property="BorderWidth" Value="1" />
                 <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="FontSize" Value="14" />
                 <Setter Property="CornerRadius" Value="14" />
-                <Setter Property="HeightRequest" Value="50" />
+                <Setter Property="MinimumHeightRequest" Value="48" />
+                <Setter Property="Padding" Value="12,12" />
+                <Setter Property="LineBreakMode" Value="WordWrap" />
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Pressed">
+                                <VisualState.Setters>
+                                    <Setter Property="BackgroundColor" Value="#243350" />
+                                    <Setter Property="Scale" Value="0.98" />
+                                </VisualState.Setters>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
+            </Style>
+
+            <!-- Compact 48x48 Audio Transport Button -->
+            <Style TargetType="Button" x:Key="TransportButton">
+                <Setter Property="BackgroundColor" Value="{StaticResource AccentCyan}" />
+                <Setter Property="TextColor" Value="#07101F" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="CornerRadius" Value="24" />
+                <Setter Property="WidthRequest" Value="48" />
+                <Setter Property="HeightRequest" Value="48" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Pressed">
+                                <VisualState.Setters>
+                                    <Setter Property="BackgroundColor" Value="{StaticResource AccentCyanPressed}" />
+                                    <Setter Property="Scale" Value="0.95" />
+                                </VisualState.Setters>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
+            </Style>
+
+            <!-- Theme Chip Button: 48dp touch target, compact horizontal padding -->
+            <Style TargetType="Button" x:Key="ThemeChipButton">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="BorderWidth" Value="2" />
+                <Setter Property="MinimumHeightRequest" Value="48" />
+                <Setter Property="Padding" Value="6,8" />
+                <Setter Property="LineBreakMode" Value="WordWrap" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>
