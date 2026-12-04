@@ -1,0 +1,16 @@
+# .NET / Visual Studio / MAUI / Android
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.apk
+*.aab
+*.keystore
+*.jks
+TestResults/
+*.log
+.DS_Store
+Thumbs.db
