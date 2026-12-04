@@ -3,6 +3,7 @@
        xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
        xmlns:views="clr-namespace:SonoCode.Views"
        x:Class="SonoCode.AppShell"
+       Shell.NavBarIsVisible="False"
        Shell.BackgroundColor="#0B1120"
        Shell.ForegroundColor="#F8FAFC"
        Shell.TitleColor="#F8FAFC"
@@ -15,11 +16,13 @@
     <TabBar>
         <ShellContent
             Title="Crear"
+            Icon="ic_tab_create.png"
             Route="create"
             ContentTemplate="{DataTemplate views:CreatePage}" />
 
         <ShellContent
             Title="Escanear"
+            Icon="ic_tab_scan.png"
             Route="scan"
             ContentTemplate="{DataTemplate views:ScanPage}" />
     </TabBar>

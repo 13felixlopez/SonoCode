@@ -2,44 +2,27 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:SonoCode.ViewModels"
+             xmlns:controls="clr-namespace:SonoCode.Controls"
              x:Class="SonoCode.Views.CreatePage"
              x:DataType="vm:CreateViewModel"
-             Title="Crear">
+             Shell.NavBarIsVisible="False">
 
     <ScrollView>
-        <VerticalStackLayout Padding="16,12,16,28" Spacing="14">
+        <VerticalStackLayout Padding="16,18,16,28" Spacing="16">
 
-            <!-- Compact Brand Context (Grid prevents horizontal overflow) -->
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalOptions="Center">
-                <Border StrokeShape="RoundRectangle 12"
-                        StrokeThickness="0"
-                        WidthRequest="42"
-                        HeightRequest="42"
-                        VerticalOptions="Center">
-                    <Image Source="sonocode_logo.png"
-                           Aspect="AspectFill"
-                           SemanticProperties.Description="Logo de SonoCode" />
-                </Border>
-                <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
-                    <Label Text="SonoCode"
-                           FontSize="20"
-                           FontAttributes="Bold"
-                           SemanticProperties.HeadingLevel="Level1" />
-                    <Label Text="Convierte un audio de hasta 90 s en una tarjeta PNG escaneable."
-                           FontSize="13"
-                           TextColor="{StaticResource TextSecondary}"
-                           LineBreakMode="WordWrap" />
-                </VerticalStackLayout>
-            </Grid>
+            <!-- Standardized Branded Header -->
+            <controls:SonoHeaderView
+                SectionBadge="ESTUDIO"
+                Subtitle="Sube un audio de hasta 90 segundos para crear su Tarjeta Sonora PNG." />
 
-            <!-- Primary Action -->
+            <!-- Primary CTA -->
             <Button Text="Subir audio (máx. 90 seg)"
                     Style="{StaticResource PrimaryButton}"
                     Command="{Binding PickAudioCommand}"
                     IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
                     SemanticProperties.Description="Seleccionar archivo de audio de hasta 90 segundos" />
 
-            <!-- Semantic Status / Error Banner (Grid wraps text cleanly) -->
+            <!-- Semantic Status / Error Banner -->
             <Border BackgroundColor="{Binding IsError, Converter={StaticResource BoolToStatusBackgroundConverter}}"
                     Stroke="{Binding IsError, Converter={StaticResource BoolToStatusBorderConverter}}"
                     StrokeThickness="1"
@@ -61,6 +44,39 @@
                 </Grid>
             </Border>
 
+            <!-- Crafted Empty State (hidden once card is generated) -->
+            <Border IsVisible="{Binding HasCard, Converter={StaticResource InvertedBoolConverter}}"
+                    BackgroundColor="{StaticResource BgCard}"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeThickness="1"
+                    StrokeDashArray="6,4"
+                    StrokeShape="RoundRectangle 20"
+                    Padding="24,28">
+                <VerticalStackLayout Spacing="16" HorizontalOptions="Center">
+                    <!-- Minimal waveform emblem -->
+                    <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
+                        <BoxView WidthRequest="5" HeightRequest="18" CornerRadius="3" Color="#22D3EE" Opacity="0.45" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="34" CornerRadius="3" Color="#22D3EE" Opacity="0.7" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="52" CornerRadius="3" Color="#22D3EE" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="38" CornerRadius="3" Color="#8B5CF6" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="24" CornerRadius="3" Color="#8B5CF6" Opacity="0.7" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="44" CornerRadius="3" Color="#22D3EE" Opacity="0.85" VerticalOptions="Center" />
+                        <BoxView WidthRequest="5" HeightRequest="18" CornerRadius="3" Color="#8B5CF6" Opacity="0.45" VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+
+                    <Label Text="Tu Tarjeta Sonora aparecerá aquí"
+                           FontSize="16"
+                           FontAttributes="Bold"
+                           HorizontalTextAlignment="Center" />
+
+                    <Label Text="Compatible con MP3, M4A, WAV y OGG. El audio original viaja incrustado dentro del PNG, 100% offline."
+                           FontSize="13"
+                           TextColor="{StaticResource TextSecondary}"
+                           HorizontalTextAlignment="Center"
+                           LineBreakMode="WordWrap" />
+                </VerticalStackLayout>
+            </Border>
+
             <!-- Generated Card Workspace -->
             <VerticalStackLayout IsVisible="{Binding HasCard}" Spacing="14">
 
@@ -78,7 +94,7 @@
                            LineBreakMode="WordWrap" />
                 </VerticalStackLayout>
 
-                <!-- Audio Transport Bar (48x48 button + stacked progress & times) -->
+                <!-- Audio Transport Bar -->
                 <Border BackgroundColor="{StaticResource BgCard}"
                         Stroke="{StaticResource BorderSubtle}"
                         StrokeThickness="1"
@@ -107,7 +123,7 @@
                     </Grid>
                 </Border>
 
-                <!-- Export Actions (fit comfortably on 360dp) -->
+                <!-- Export Actions -->
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                     <Button Text="Guardar PNG"
                             Style="{StaticResource PrimaryButton}"
@@ -120,7 +136,7 @@
                             IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}" />
                 </Grid>
 
-                <!-- Card Customization (Title + 3 Theme Chips with active state) -->
+                <!-- Card Customization -->
                 <VerticalStackLayout Spacing="10" Margin="0,4,0,0">
                     <Label Text="Personalizar tarjeta"
                            FontSize="13"

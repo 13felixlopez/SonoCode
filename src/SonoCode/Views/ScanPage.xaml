@@ -2,26 +2,20 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:SonoCode.ViewModels"
+             xmlns:controls="clr-namespace:SonoCode.Controls"
              x:Class="SonoCode.Views.ScanPage"
              x:DataType="vm:ScanViewModel"
-             Title="Escanear">
+             Shell.NavBarIsVisible="False">
 
     <ScrollView>
-        <VerticalStackLayout Padding="16,12,16,28" Spacing="14">
+        <VerticalStackLayout Padding="16,18,16,28" Spacing="16">
 
-            <!-- Header -->
-            <VerticalStackLayout Spacing="4">
-                <Label Text="Reproducir tarjeta"
-                       FontSize="20"
-                       FontAttributes="Bold"
-                       SemanticProperties.HeadingLevel="Level1" />
-                <Label Text="Sube un PNG para escuchar el audio original HD o escanéalo con la cámara sin internet."
-                       FontSize="13"
-                       TextColor="{StaticResource TextSecondary}"
-                       LineBreakMode="WordWrap" />
-            </VerticalStackLayout>
+            <!-- Standardized Branded Header (identical structure to CreatePage) -->
+            <controls:SonoHeaderView
+                SectionBadge="ESCÁNER"
+                Subtitle="Sube un PNG para escuchar el audio original HD o escanéalo con la cámara." />
 
-            <!-- Two Clear Actions (fit comfortably on 360dp and large text) -->
+            <!-- Primary Input Actions -->
             <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                 <Button Text="Subir PNG"
                         Style="{StaticResource PrimaryButton}"
@@ -56,6 +50,42 @@
                            LineBreakMode="WordWrap"
                            VerticalOptions="Center" />
                 </Grid>
+            </Border>
+
+            <!-- Crafted Empty State (hidden once a card is decoded) -->
+            <Border IsVisible="{Binding HasResult, Converter={StaticResource InvertedBoolConverter}}"
+                    BackgroundColor="{StaticResource BgCard}"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeThickness="1"
+                    StrokeDashArray="6,4"
+                    StrokeShape="RoundRectangle 20"
+                    Padding="24,28">
+                <VerticalStackLayout Spacing="14" HorizontalOptions="Center">
+                    <Border Stroke="{StaticResource AccentCyan}"
+                            StrokeThickness="2"
+                            StrokeShape="RoundRectangle 14"
+                            WidthRequest="58"
+                            HeightRequest="58"
+                            HorizontalOptions="Center"
+                            BackgroundColor="{StaticResource BgPrimary}">
+                        <HorizontalStackLayout Spacing="4" HorizontalOptions="Center" VerticalOptions="Center">
+                            <BoxView WidthRequest="4" HeightRequest="14" CornerRadius="2" Color="#22D3EE" VerticalOptions="Center" />
+                            <BoxView WidthRequest="4" HeightRequest="26" CornerRadius="2" Color="#22D3EE" VerticalOptions="Center" />
+                            <BoxView WidthRequest="4" HeightRequest="18" CornerRadius="2" Color="#8B5CF6" VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <Label Text="Listo para leer una tarjeta"
+                           FontSize="16"
+                           FontAttributes="Bold"
+                           HorizontalTextAlignment="Center" />
+
+                    <Label Text="Al subir el archivo PNG original recuperas el audio exacto en HD. Con la cámara o una captura, SonoCode lee la banda espectral y sintetiza el sonido sin internet."
+                           FontSize="13"
+                           TextColor="{StaticResource TextSecondary}"
+                           HorizontalTextAlignment="Center"
+                           LineBreakMode="WordWrap" />
+                </VerticalStackLayout>
             </Border>
 
             <!-- Decoded Audio Result: Player FIRST for immediate thumb reach -->
@@ -112,7 +142,7 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Scanned Image Preview (clean, compact, no extra border wall) -->
+                <!-- Scanned Image Preview -->
                 <Image Source="{Binding ScannedImage}"
                        Aspect="AspectFit"
                        MaximumHeightRequest="280"
