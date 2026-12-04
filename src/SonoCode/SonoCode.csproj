@@ -23,6 +23,11 @@
     <TargetPlatformMinVersion>24.0</TargetPlatformMinVersion>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <!-- Evita desconexiones del Mono Soft Debugger (Fast Deployment) en Visual Studio -->
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- App Icon -->
     <MauiIcon Include="Resources\AppIcon\appicon.png" Color="#0F172A" />
