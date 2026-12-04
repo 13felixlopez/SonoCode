@@ -24,8 +24,9 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <!-- Evita desconexiones del Mono Soft Debugger (Fast Deployment) en Visual Studio -->
+    <!-- Evita desconexiones del Mono Soft Debugger (Fast Deployment / AssemblyStore) en Visual Studio -->
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
   </PropertyGroup>
 
   <ItemGroup>
