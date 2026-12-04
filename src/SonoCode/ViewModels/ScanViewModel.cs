@@ -1,0 +1,200 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SonoCode.Core;
+using SonoCode.Core.Interfaces;
+using SonoCode.Core.Models;
+
+namespace SonoCode.ViewModels;
+
+public partial class ScanViewModel : ObservableObject, IDisposable
+{
+    private readonly SonoCodeEngine _engine;
+    private readonly IAudioPlayer _audioPlayer;
+
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _hasResult;
+    [ObservableProperty] private bool _isError;
+    [ObservableProperty] private string _statusMessage = "Sube una Tarjeta SonoCode PNG o escanéala con la cámara para reproducirla offline.";
+    [ObservableProperty] private ImageSource? _scannedImage;
+    [ObservableProperty] private string _modeBadgeText = string.Empty;
+    [ObservableProperty] private Color _modeBadgeColor = Color.FromArgb("#22D3EE");
+    [ObservableProperty] private bool _isPlaying;
+    [ObservableProperty] private string _positionLabel = "00:00";
+    [ObservableProperty] private string _durationLabel = "00:00";
+    [ObservableProperty] private double _playbackProgress;
+
+    public ScanViewModel(SonoCodeEngine engine, IAudioPlayer audioPlayer)
+    {
+        _engine = engine;
+        _audioPlayer = audioPlayer;
+
+        _audioPlayer.PlayingStateChanged += (_, playing) =>
+            MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
+
+        _audioPlayer.PositionChanged += (_, pos) =>
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                PositionLabel = FormatTime(pos);
+                var dur = _audioPlayer.Duration.TotalMilliseconds;
+                PlaybackProgress = dur > 0 ? Math.Clamp(pos.TotalMilliseconds / dur, 0, 1) : 0;
+            });
+    }
+
+    [RelayCommand]
+    private async Task PickImageAsync()
+    {
+        if (IsBusy) return;
+
+        try
+        {
+            var imageTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+            {
+                { DevicePlatform.Android, ["image/png", "image/jpeg", "image/*"] }
+            });
+
+            var result = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = "Selecciona una Tarjeta SonoCode (PNG o foto)",
+                FileTypes = imageTypes
+            });
+
+            if (result is null)
+                return;
+
+            await using var stream = await result.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            await DecodeAndLoadAsync(ms.ToArray());
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"Error al abrir la imagen: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task ScanWithCameraAsync()
+    {
+        if (IsBusy) return;
+
+        try
+        {
+            var camStatus = await Permissions.CheckStatusAsync<Permissions.Camera>();
+            if (camStatus != PermissionStatus.Granted)
+            {
+                camStatus = await Permissions.RequestAsync<Permissions.Camera>();
+                if (camStatus != PermissionStatus.Granted)
+                {
+                    IsError = true;
+                    StatusMessage = "Se necesita permiso de cámara para escanear tarjetas. También puedes usar 'Subir Imagen'.";
+                    return;
+                }
+            }
+
+            if (!MediaPicker.Default.IsCaptureSupported)
+            {
+                IsError = true;
+                StatusMessage = "Este dispositivo no admite captura con cámara.";
+                return;
+            }
+
+            var photo = await MediaPicker.Default.CapturePhotoAsync(new MediaPickerOptions
+            {
+                Title = "Encuadra los 4 marcadores de la tarjeta SonoCode"
+            });
+
+            if (photo is null)
+                return;
+
+            await using var stream = await photo.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            await DecodeAndLoadAsync(ms.ToArray());
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"Error al escanear con cámara: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void TogglePlay()
+    {
+        if (!HasResult) return;
+        if (_audioPlayer.IsPlaying)
+            _audioPlayer.Pause();
+        else
+            _audioPlayer.Play();
+    }
+
+    public void SeekToRatio(double ratio)
+    {
+        if (!HasResult) return;
+        var dur = _audioPlayer.Duration;
+        if (dur > TimeSpan.Zero)
+        {
+            _audioPlayer.Seek(TimeSpan.FromMilliseconds(dur.TotalMilliseconds * Math.Clamp(ratio, 0, 1)));
+        }
+    }
+
+    private async Task DecodeAndLoadAsync(byte[] imageBytes)
+    {
+        try
+        {
+            IsBusy = true;
+            IsError = false;
+            HasResult = false;
+            _audioPlayer.Stop();
+            StatusMessage = "Decodificando Tarjeta SonoCode...";
+
+            ScannedImage = ImageSource.FromStream(() => new MemoryStream(imageBytes));
+
+            var decodeResult = await Task.Run(() => _engine.DecodeImage(imageBytes));
+            if (!decodeResult.Success || decodeResult.AudioBytes is null)
+            {
+                IsError = true;
+                StatusMessage = decodeResult.ErrorMessage ?? "No se detectó una tarjeta SonoCode válida.";
+                return;
+            }
+
+            await _audioPlayer.LoadAsync(decodeResult.AudioBytes, decodeResult.AudioFormat);
+
+            HasResult = true;
+            DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero
+                ? _audioPlayer.Duration
+                : TimeSpan.FromMilliseconds(decodeResult.DurationMs));
+            PositionLabel = "00:00";
+            PlaybackProgress = 0;
+
+            if (decodeResult.Mode == DecodeMode.OriginalAudioHd)
+            {
+                ModeBadgeText = "AUDIO ORIGINAL (HD)";
+                ModeBadgeColor = Color.FromArgb("#10B981");
+                StatusMessage = "Audio original recuperado sin pérdida desde el PNG.";
+            }
+            else
+            {
+                ModeBadgeText = "MODO VISUAL (SÍNTESIS OFFLINE)";
+                ModeBadgeColor = Color.FromArgb("#8B5CF6");
+                StatusMessage = "Banda espectral leída y sintetizada 100% offline.";
+            }
+
+            _audioPlayer.Play();
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"No se pudo reproducir el audio: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static string FormatTime(TimeSpan ts) => $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
+
+    public void Dispose() => _audioPlayer.Dispose();
+}

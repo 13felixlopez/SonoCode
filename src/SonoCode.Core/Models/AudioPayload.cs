@@ -1,0 +1,44 @@
+namespace SonoCode.Core.Models;
+
+public sealed record AudioPayload(
+    AudioFormat Format,
+    int DurationMs,
+    byte[] AudioBytes);
+
+public enum CardTheme
+{
+    Midnight = 0,
+    EditorialPaper = 1,
+    NeonCyan = 2
+}
+
+public sealed record SpectralData(
+    int DurationMs,
+    float[] WaveformBars,
+    byte[,] SpectralGrid) // [SpectralColumns, SpectralBands], values 0..3
+{
+    public int DurationSeconds => Math.Clamp((int)Math.Round(DurationMs / 1000.0), 1, SonoCodeConstants.MaxDurationSeconds);
+}
+
+public enum DecodeMode
+{
+    None = 0,
+    OriginalAudioHd = 1,
+    VisualSpectralSynthesis = 2
+}
+
+public sealed record DecodeResult(
+    bool Success,
+    DecodeMode Mode,
+    AudioFormat AudioFormat,
+    int DurationMs,
+    byte[]? AudioBytes,
+    string? ErrorMessage = null);
+
+public sealed record ProcessedAudio(
+    string SuggestedTitle,
+    AudioFormat Format,
+    int DurationMs,
+    byte[] CompressedAudioBytes,
+    float[] PcmSamplesMono,
+    int PcmSampleRate);

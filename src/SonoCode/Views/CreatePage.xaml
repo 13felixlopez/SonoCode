@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:SonoCode.ViewModels"
+             x:Class="SonoCode.Views.CreatePage"
+             x:DataType="vm:CreateViewModel"
+             Title="Crear Tarjeta">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="20" Spacing="16">
+
+            <!-- Brand Header -->
+            <HorizontalStackLayout Spacing="12" VerticalOptions="Center">
+                <Border StrokeShape="RoundRectangle 12" StrokeThickness="0" WidthRequest="44" HeightRequest="44">
+                    <Image Source="sonocode_logo.png" Aspect="AspectFill" />
+                </Border>
+                <VerticalStackLayout VerticalOptions="Center" Spacing="2">
+                    <Label Text="SonoCode" FontSize="22" FontAttributes="Bold" />
+                    <Label Text="Convierte hasta 90s de audio en una imagen escaneable"
+                           FontSize="12" TextColor="{StaticResource TextSecondary}" />
+                </VerticalStackLayout>
+            </HorizontalStackLayout>
+
+            <!-- Upload Audio Button -->
+            <Button Text="Subir Audio (máx. 90 seg)"
+                    Style="{StaticResource PrimaryButton}"
+                    Command="{Binding PickAudioCommand}"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}" />
+
+            <!-- Status Banner -->
+            <Border BackgroundColor="{StaticResource BgCard}"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeShape="RoundRectangle 14"
+                    Padding="14">
+                <HorizontalStackLayout Spacing="10" VerticalOptions="Center">
+                    <ActivityIndicator IsRunning="{Binding IsBusy}"
+                                       IsVisible="{Binding IsBusy}"
+                                       Color="{StaticResource AccentCyan}"
+                                       HeightRequest="22" WidthRequest="22" />
+                    <Label Text="{Binding StatusMessage}"
+                           FontSize="13"
+                           TextColor="{StaticResource TextSecondary}"
+                           LineBreakMode="WordWrap"
+                           HorizontalOptions="FillAndExpand" />
+                </HorizontalStackLayout>
+            </Border>
+
+            <!-- Customization + Card Preview -->
+            <VerticalStackLayout IsVisible="{Binding HasCard}" Spacing="14">
+
+                <!-- Title input -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <Border BackgroundColor="{StaticResource BgCard}"
+                            Stroke="{StaticResource BorderSubtle}"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,4">
+                        <Entry Placeholder="Título de la tarjeta"
+                               PlaceholderColor="{StaticResource TextSecondary}"
+                               TextColor="{StaticResource TextPrimary}"
+                               Text="{Binding CardTitle}"
+                               MaxLength="40"
+                               ReturnCommand="{Binding ApplyTitleCommand}" />
+                    </Border>
+                    <Button Grid.Column="1"
+                            Text="Aplicar"
+                            Style="{StaticResource SecondaryButton}"
+                            WidthRequest="90"
+                            Command="{Binding ApplyTitleCommand}" />
+                </Grid>
+
+                <!-- Theme Selector -->
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <Button Text="Medianoche"
+                            FontSize="12"
+                            HeightRequest="40"
+                            CornerRadius="10"
+                            BackgroundColor="#1E293B"
+                            TextColor="#22D3EE"
+                            Command="{Binding SelectThemeCommand}"
+                            CommandParameter="Midnight" />
+                    <Button Grid.Column="1"
+                            Text="Papel Claro"
+                            FontSize="12"
+                            HeightRequest="40"
+                            CornerRadius="10"
+                            BackgroundColor="#E2E8F0"
+                            TextColor="#0F172A"
+                            Command="{Binding SelectThemeCommand}"
+                            CommandParameter="EditorialPaper" />
+                    <Button Grid.Column="2"
+                            Text="Cian Neón"
+                            FontSize="12"
+                            HeightRequest="40"
+                            CornerRadius="10"
+                            BackgroundColor="#0B1A26"
+                            TextColor="#10B981"
+                            Command="{Binding SelectThemeCommand}"
+                            CommandParameter="NeonCyan" />
+                </Grid>
+
+                <!-- Card Preview -->
+                <Border BackgroundColor="{StaticResource BgCard}"
+                        Stroke="{StaticResource BorderSubtle}"
+                        StrokeShape="RoundRectangle 18"
+                        Padding="10">
+                    <VerticalStackLayout Spacing="8">
+                        <Image Source="{Binding CardPreview}"
+                               Aspect="AspectFit"
+                               HeightRequest="420" />
+                        <Label Text="{Binding CardSizeInfo}"
+                               FontSize="11"
+                               HorizontalTextAlignment="Center"
+                               TextColor="{StaticResource TextSecondary}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Mini Audio Preview Player -->
+                <Border BackgroundColor="{StaticResource BgCard}"
+                        Stroke="{StaticResource BorderSubtle}"
+                        StrokeShape="RoundRectangle 14"
+                        Padding="14">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalOptions="Center">
+                        <Button Text="{Binding IsPlaying, Converter={StaticResource PlayPauseTextConverter}}"
+                                Style="{StaticResource PrimaryButton}"
+                                WidthRequest="86"
+                                HeightRequest="42"
+                                Command="{Binding TogglePlayCommand}" />
+                        <ProgressBar Grid.Column="1"
+                                     Progress="{Binding PlaybackProgress}"
+                                     ProgressColor="{StaticResource AccentCyan}"
+                                     VerticalOptions="Center" />
+                        <Label Grid.Column="2"
+                               FontSize="12"
+                               VerticalOptions="Center"
+                               TextColor="{StaticResource TextSecondary}">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="{Binding PositionLabel}" />
+                                    <Span Text=" / " />
+                                    <Span Text="{Binding DurationLabel}" />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                    </Grid>
+                </Border>
+
+                <!-- Export Actions -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <Button Text="Guardar PNG"
+                            Style="{StaticResource PrimaryButton}"
+                            Command="{Binding SavePngCommand}" />
+                    <Button Grid.Column="1"
+                            Text="Compartir PNG"
+                            Style="{StaticResource SecondaryButton}"
+                            Command="{Binding SharePngCommand}" />
+                </Grid>
+
+                <Label Text="Tip: si compartes la imagen por mensajería, envíala como archivo/documento para conservar el audio original HD."
+                       FontSize="11"
+                       HorizontalTextAlignment="Center"
+                       TextColor="{StaticResource TextSecondary}" />
+            </VerticalStackLayout>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>
