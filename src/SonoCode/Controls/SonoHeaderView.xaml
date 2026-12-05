@@ -37,7 +37,7 @@
                        TextColor="{StaticResource TextSecondary}" />
             </VerticalStackLayout>
 
-            <!-- Section Pill Badge -->
+            <!-- Section Pill Badge (tap to check for GitHub Releases updates) -->
             <Border Grid.Column="2"
                     BackgroundColor="{StaticResource BgElevated}"
                     Stroke="{StaticResource BorderSubtle}"
@@ -45,6 +45,9 @@
                     StrokeShape="RoundRectangle 14"
                     Padding="10,6"
                     VerticalOptions="Center">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnCheckUpdateTapped" />
+                </Border.GestureRecognizers>
                 <Label Text="{Binding SectionBadge, Source={x:Reference HeaderRoot}}"
                        FontSize="11"
                        FontAttributes="Bold"

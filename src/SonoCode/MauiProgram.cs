@@ -30,6 +30,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<INeuralAudioEnhancer, OnnxAudioEnhancer>();
         builder.Services.AddSingleton<INeuralAudioCodec, SnacOnnxAudioCodec>();
         builder.Services.AddSingleton<IAudioVaultService, SupabaseAudioVaultService>();
+        builder.Services.AddSingleton<IAppUpdateService, GitHubAppUpdateService>();
 
         // ViewModels & Pages
         builder.Services.AddTransient<CreateViewModel>();

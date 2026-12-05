@@ -85,6 +85,22 @@ public sealed record VaultFetchResult(
     bool FromOfflineCache,
     string? ErrorMessage = null);
 
+public sealed record AppUpdateInfo(
+    bool HasUpdate,
+    string CurrentVersion,
+    string LatestVersion,
+    string? DownloadUrl,
+    string? ReleaseNotes);
+
+public interface IAppUpdateService
+{
+    Task<AppUpdateInfo> CheckForUpdateAsync(CancellationToken cancellationToken = default);
+    Task<bool> DownloadAndInstallAsync(
+        string downloadUrl,
+        IProgress<int>? progressPercent = null,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IAudioVaultService
 {
     string ProjectUrl { get; }

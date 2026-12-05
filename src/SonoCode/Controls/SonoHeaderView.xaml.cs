@@ -30,4 +30,12 @@ public partial class SonoHeaderView : ContentView
     {
         InitializeComponent();
     }
+
+    private async void OnCheckUpdateTapped(object? sender, TappedEventArgs e)
+    {
+        if (Shell.Current is AppShell shell)
+        {
+            await shell.CheckForUpdatesAsync(silentIfUpToDate: false);
+        }
+    }
 }
