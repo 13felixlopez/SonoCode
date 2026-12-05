@@ -66,24 +66,23 @@ public static class LpcAudioCodec
 
         double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
 
-        // Start with high temporal resolution (20 ms = 50 fps) thanks to v3 entropy compression,
+        // Start at 30 ms/frame (~33 fps, MELP/Codec2 sweet spot: natural voice with ~35% fewer frames than 20ms)
         // and only widen frameMs if the compressed stream still exceeds maxBytes.
-        int frameMs = 20;
+        int frameMs = 30;
         byte[]? bestPayload = null;
 
-        for (int attempt = 0; attempt < 5; attempt++)
+        for (int attempt = 0; attempt < 6; attempt++)
         {
             var frames = AnalyzeFrames(pcm8k, preEmph, frameMs, out double globalMaxGain);
             var candidate = PackBestVersion(frames, globalMaxGain, frameMs, durationMs);
             bestPayload = candidate;
 
-            if (candidate.Length <= maxBytes || frameMs >= 130)
+            if (candidate.Length <= maxBytes || frameMs >= 140)
                 break;
 
-            // Scale frameMs proportionally to fit cleanly inside maxBytes on the next pass
-            double ratio = (double)candidate.Length / Math.Max(16, maxBytes - 12);
-            int nextFrameMs = (int)Math.Ceiling(frameMs * Math.Max(1.22, ratio * 1.08));
-            frameMs = Math.Clamp(nextFrameMs, frameMs + 4, 130);
+            double ratio = (double)candidate.Length / Math.Max(16, maxBytes - 10);
+            int nextFrameMs = (int)Math.Ceiling(frameMs * Math.Max(1.20, ratio * 1.10));
+            frameMs = Math.Clamp(nextFrameMs, frameMs + 5, 140);
         }
 
         return bestPayload!;
@@ -182,27 +181,50 @@ public static class LpcAudioCodec
         for (int f = 0; f < frameCount; f++)
         {
             var fr = frames[f];
+            double dbRel = 20.0 * Math.Log10(Math.Max(1e-7, fr.Gain) / globalMaxGain);
+            double normGain = Math.Clamp((dbRel + GainRangeDb) / GainRangeDb, 0.0, 1.0);
+            int gq = fr.Gain < globalMaxGain * 0.004 ? 0 : Math.Clamp((int)Math.Round(normGain * 31.0), 1, 31);
+            gainQ[f] = (byte)gq;
+
+            // Dead-zone / silence freezing: silent pauses emit zero deltas across all channels -> compresses to ~0 bits
+            if (gq == 0 && f > 0)
+            {
+                voicingQ[f] = voicingQ[f - 1];
+                pitchQ[f] = pitchQ[f - 1];
+                for (int i = 0; i < LpcOrderV2; i++)
+                    larQ[i][f] = larQ[i][f - 1];
+                continue;
+            }
+
             voicingQ[f] = (byte)Math.Clamp(fr.VoicingLevel, 0, 3);
 
-            int pq = 0;
             if (fr.VoicingLevel > 0)
             {
                 double normP = Math.Log(Math.Clamp(fr.PitchHz, MinPitchHz, MaxPitchHz) / MinPitchHz) / logPitchSpan;
-                pq = Math.Clamp((int)Math.Round(normP * 63.0), 0, 63);
+                int pq = Math.Clamp((int)Math.Round(normP * 63.0), 0, 63);
+                // Slight pitch dead-zone (±1) removes micro-jitter noise from entropy stream
+                if (f > 0 && Math.Abs(pq - pitchQ[f - 1]) <= 1)
+                    pq = pitchQ[f - 1];
+                pitchQ[f] = (byte)pq;
             }
-            pitchQ[f] = (byte)pq;
-
-            double dbRel = 20.0 * Math.Log10(Math.Max(1e-7, fr.Gain) / globalMaxGain);
-            double normGain = Math.Clamp((dbRel + GainRangeDb) / GainRangeDb, 0.0, 1.0);
-            int gq = fr.Gain < globalMaxGain * 0.003 ? 0 : Math.Clamp((int)Math.Round(normGain * 31.0), 1, 31);
-            gainQ[f] = (byte)gq;
+            else
+            {
+                // Unvoiced frame: freeze pitch to previous value so delta == 0 (free in Deflate!)
+                pitchQ[f] = f > 0 ? pitchQ[f - 1] : (byte)0;
+            }
 
             for (int i = 0; i < LpcOrderV2; i++)
             {
                 int bits = LarBitsV2[i];
                 int maxVal = (1 << bits) - 1;
                 double normLar = Math.Clamp((fr.Lars[i] + LarMaxAbsV2[i]) / (2.0 * LarMaxAbsV2[i]), 0.0, 1.0);
-                larQ[i][f] = (byte)Math.Clamp((int)Math.Round(normLar * maxVal), 0, maxVal);
+                int q = Math.Clamp((int)Math.Round(normLar * maxVal), 0, maxVal);
+
+                // Perceptual dead-zone on upper formants (LAR[4..9]): ignore ±1 noise for massive Deflate savings
+                if (f > 0 && i >= 4 && Math.Abs(q - larQ[i][f - 1]) <= 1)
+                    q = larQ[i][f - 1];
+
+                larQ[i][f] = (byte)q;
             }
         }
 

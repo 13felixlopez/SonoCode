@@ -17,8 +17,8 @@ namespace SonoCode.Core.Imaging;
 /// </summary>
 public static class SonoMatrixCodec
 {
-    // Max grid 96x96 keeps every module chunky enough for phone cameras, PC screens, paper, and tattoos
-    public static readonly int[] GridSizes = [48, 64, 80, 96];
+    // Ultra-clean grid sizes (32x32 up to 64x64): up to 2x larger modules, far simpler to tattoo & scan
+    public static readonly int[] GridSizes = [32, 40, 48, 56, 64];
 
     private const byte HeaderMagic = 0xA7;
     private const int HeaderBytes = 5; // [0]=Magic, [1]=VersionIdx, [2..3]=PayloadLen(u16), [4]=Crc8
@@ -26,7 +26,7 @@ public static class SonoMatrixCodec
     private const int HeaderTotalBits = HeaderBytes * 8 * HeaderCopies; // 120 bits
 
     private const int RsMaxDataPerBlock = 160;
-    private const int RsEccPerBlock = 36;
+    private const int RsEccPerBlock = 20; // Corrects up to 10 corrupted bytes per block with compact overhead
 
     // Canonical draw square inside 1080x760 card
     public const float MatrixSizePx = 512f;
@@ -166,20 +166,11 @@ public static class SonoMatrixCodec
         using var crispPaint = new SKPaint { Color = inkColor, IsAntialias = false };
         using var dotPaint = new SKPaint { Color = inkColor, IsAntialias = true };
 
-        // 1) Draw 4 corner finder patterns crisp for exact 1:1:3:1:1 optical alignment
-        for (int y = 0; y < n; y++)
-        {
-            for (int x = 0; x < n; x++)
-            {
-                if (!matrix[x, y]) continue;
-                bool isFinder = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7) || (x >= n - 7 && y >= n - 7);
-                if (!isFinder) continue;
-
-                float px = rect.Left + x * cellSize;
-                float py = rect.Top + y * cellSize;
-                canvas.DrawRect(px, py, cellSize + 0.25f, cellSize + 0.25f, crispPaint);
-            }
-        }
+        // 1) Draw 4 corner finder patterns with clean modern rounded outer frame & solid core (exact 1:1:3:1:1 cross)
+        DrawModernFinder(canvas, rect.Left, rect.Top, cellSize, inkColor, bgColor);
+        DrawModernFinder(canvas, rect.Left + (n - 7) * cellSize, rect.Top, cellSize, inkColor, bgColor);
+        DrawModernFinder(canvas, rect.Left, rect.Top + (n - 7) * cellSize, cellSize, inkColor, bgColor);
+        DrawModernFinder(canvas, rect.Left + (n - 7) * cellSize, rect.Top + (n - 7) * cellSize, cellSize, inkColor, bgColor);
 
         // 2) Draw data & timing modules as smooth rounded dots/capsules (easier to tattoo, preserves strong center contrast)
         float pad = cellSize * 0.03f;
@@ -801,6 +792,21 @@ public static class SonoMatrixCodec
             .OrderByDescending(c => c.count)
             .Select(c => new SKPoint((float)(c.sumX / c.count), (float)(c.sumY / c.count)))
             .ToList();
+    }
+
+    private static void DrawModernFinder(SKCanvas canvas, float left, float top, float cellSize, SKColor inkColor, SKColor bgColor)
+    {
+        float size7 = cellSize * 7f;
+        float size5 = cellSize * 5f;
+        float size3 = cellSize * 3f;
+
+        using var ink = new SKPaint { Color = inkColor, IsAntialias = true };
+        using var bg = new SKPaint { Color = bgColor, IsAntialias = true };
+
+        // Subtle rounded outer ring + inner core: keeps exact 1:1:3:1:1 proportions through center while looking sleek & tattoo-friendly
+        canvas.DrawRoundRect(new SKRect(left, top, left + size7, top + size7), cellSize * 0.9f, cellSize * 0.9f, ink);
+        canvas.DrawRoundRect(new SKRect(left + cellSize, top + cellSize, left + cellSize + size5, top + cellSize + size5), cellSize * 0.55f, cellSize * 0.55f, bg);
+        canvas.DrawRoundRect(new SKRect(left + cellSize * 2f, top + cellSize * 2f, left + cellSize * 2f + size3, top + cellSize * 2f + size3), cellSize * 0.45f, cellSize * 0.45f, ink);
     }
 
     private static long[] BuildIntegralImage(byte[] luma, int width, int height)

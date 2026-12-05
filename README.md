@@ -46,9 +46,9 @@ SonoCode.sln
    - Comprime el audio a ultra-bajo bitrate usando **LPC de orden 10** (5 formantes vocales en *Log Area Ratios*), sonoridad graduada en 4 niveles, filtro mediano de pitch, pulso glotal **Rosenberg** y post-filtro perceptual de formantes tipo **G.729**.
    - Aplica **transposición de canales + codificación diferencial temporal (delta) + compresión de entropía Deflate**, reduciendo entre un 40% y 65% el tamaño del payload sin pérdida adicional de calidad.
 2. **Corrección de errores `Reed-Solomon GF(256)` (`ReedSolomonCodec.cs`):**
-   - Bloques intercalados con 36 bytes de paridad por bloque (corrige hasta 18 bytes dañados por bloque ante reflejos, sombras o imperfecciones de la piel).
+   - Bloques intercalados con 20 bytes de paridad por bloque (corrige hasta 10 bytes dañados por bloque ante reflejos, sombras o imperfecciones de la piel).
 3. **Código 2D `SonoMatrix` (`SonoMatrixCodec.cs`):**
-   - 100% binario (tinta sólida pura, sin tonos de gris) con grilla adaptativa (`48×48`, `64×64`, `80×80` o `96×96`).
+   - 100% binario (tinta sólida pura, sin tonos de gris) con grilla ultra-limpia y adaptativa (`32×32`, `40×40`, `48×48`, `56×56` o `64×64`).
    - Módulos en **puntos y cápsulas redondeadas** (más limpios para tatuar) y 4 marcadores QR `1:1:3:1:1`.
    - Escáner con corrección **EXIF**, **binarización adaptativa local (imagen integral)** para cualquier tono de piel, **homografía proyectiva 3×3 exacta (DLT)** y muestreo ponderado de 5 puntos.
 
