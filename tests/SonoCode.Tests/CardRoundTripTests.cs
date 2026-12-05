@@ -416,6 +416,27 @@ public class CardRoundTripTests
     }
 
     [Fact]
+    public void SonoWave_Max12SecondWhiteNoise_NeverThrowsClampOrCapacityError()
+    {
+        int sampleRate = 16000;
+        int durationMs = 12_000;
+        var pcm = new float[sampleRate * 12];
+        var rng = new Random(12345);
+        for (int i = 0; i < pcm.Length; i++)
+            pcm[i] = (float)(rng.NextDouble() * 2.0 - 1.0);
+
+        var audio = new ProcessedAudio("Ruido 12s", AudioFormat.M4aAac, durationMs, new byte[256], pcm, sampleRate);
+        var engine = new SonoCodeEngine();
+
+        var cardPng = engine.EncodeCard(audio, "Ruido 12s", CardTheme.TattooStencil, visualStyle: CodeVisualStyle.TattooWave);
+        var stripped = PngAudioCodec.StripAudioChunk(cardPng);
+        var decoded = engine.DecodeImage(stripped);
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(12_000, decoded.DurationMs);
+    }
+
+    [Fact]
     public void Decode_PlainImageWithoutSonoCode_ReturnsGracefulFailure()
     {
         var engine = new SonoCodeEngine();

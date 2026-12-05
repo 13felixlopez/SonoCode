@@ -70,12 +70,12 @@ public static class LpcAudioCodec
         double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
 
         // Start at 24 ms/frame (~41 fps) with K-Means++ Spectral Codebook VQ (v4),
-        // giving crisp, high-clarity speech inside a simple 32x32..64x64 matrix.
-        int frameMs = 24;
-        int codebookK = 32;
+        // or 40 ms when targeting ultra-compact budgets (e.g. 115B SonoWave) for faster convergence.
+        int frameMs = maxBytes <= 140 ? 40 : 24;
+        int codebookK = maxBytes <= 140 ? 16 : 32;
         byte[]? bestPayload = null;
 
-        for (int attempt = 0; attempt < 10; attempt++)
+        for (int attempt = 0; attempt < 12; attempt++)
         {
             var frames = AnalyzeFrames(pcm8k, preEmph, frameMs, out double globalMaxGain);
             var v3Candidate = PackBestVersion(frames, globalMaxGain, frameMs, durationMs);
@@ -88,20 +88,36 @@ public static class LpcAudioCodec
             if (candidate.Length <= maxBytes)
                 return candidate;
 
-            // Progressively reduce codebook size and widen frameMs until guaranteed fit
-            if (codebookK > 16)
-                codebookK = Math.Max(12, codebookK - 6);
+            if (frameMs >= 250 && codebookK <= 4)
+                break;
 
-            double ratio = (double)candidate.Length / Math.Max(16, maxBytes - 10);
-            int nextFrameMs = (int)Math.Ceiling(frameMs * Math.Max(1.22, ratio * 1.12));
-            frameMs = Math.Clamp(nextFrameMs, frameMs + 6, 250);
+            // Progressively reduce codebook size and widen frameMs until guaranteed fit
+            if (codebookK > 4)
+                codebookK = Math.Max(4, codebookK - (codebookK > 12 ? 6 : 4));
+
+            if (frameMs < 250)
+            {
+                double ratio = (double)candidate.Length / Math.Max(16, maxBytes - 10);
+                int nextFrameMs = (int)Math.Ceiling(frameMs * Math.Max(1.22, ratio * 1.12));
+                int minNext = Math.Min(frameMs + 6, 250);
+                frameMs = Math.Clamp(nextFrameMs, minNext, 250);
+            }
         }
 
-        // Absolute safety net: never throw capacity overflow
+        // Absolute safety net: progressively shrink frame count at 250ms/K=4 if extreme noise still exceeds maxBytes
         if (bestPayload is not null && bestPayload.Length > maxBytes)
         {
             var emergencyFrames = AnalyzeFrames(pcm8k, preEmph, 250, out double gMax);
-            bestPayload = PackCodebookVqV4(emergencyFrames, gMax, 250, durationMs, 8);
+            int keep = emergencyFrames.Length;
+            while (keep >= 4)
+            {
+                var sliced = keep == emergencyFrames.Length ? emergencyFrames : emergencyFrames[..keep];
+                var cand = PackCodebookVqV4(sliced, gMax, 250, durationMs, Math.Min(4, keep));
+                bestPayload = cand;
+                if (cand.Length <= maxBytes)
+                    break;
+                keep = Math.Max(4, (int)(keep * 0.8));
+            }
         }
 
         return bestPayload!;
