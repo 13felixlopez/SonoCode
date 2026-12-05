@@ -92,13 +92,20 @@ public sealed record AppUpdateInfo(
     string? DownloadUrl,
     string? ReleaseNotes);
 
+public sealed record AppUpdateProgress(
+    int Percentage,
+    long BytesDownloaded,
+    long TotalBytes,
+    string StatusText);
+
 public interface IAppUpdateService
 {
     Task<AppUpdateInfo> CheckForUpdateAsync(CancellationToken cancellationToken = default);
     Task<bool> DownloadAndInstallAsync(
         string downloadUrl,
-        IProgress<int>? progressPercent = null,
+        IProgress<AppUpdateProgress>? progress = null,
         CancellationToken cancellationToken = default);
+    bool TryLaunchDownloadedInstaller();
 }
 
 public interface IAudioVaultService

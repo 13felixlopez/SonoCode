@@ -1,10 +1,12 @@
 using SonoCode.Core.Interfaces;
+using SonoCode.Views;
 
 namespace SonoCode;
 
 public partial class AppShell : Shell
 {
     private bool _checkedUpdatesOnLaunch;
+    private bool _isCheckingUpdates;
 
     public AppShell()
     {
@@ -23,6 +25,9 @@ public partial class AppShell : Shell
 
     public async Task CheckForUpdatesAsync(bool silentIfUpToDate)
     {
+        if (_isCheckingUpdates) return;
+        _isCheckingUpdates = true;
+
         try
         {
             var updater = Handler?.MauiContext?.Services.GetService<IAppUpdateService>();
@@ -45,14 +50,8 @@ public partial class AppShell : Shell
             bool confirm = await DisplayAlert("Actualización disponible", notes, "Actualizar", "Después");
             if (!confirm) return;
 
-            var notifier = Handler?.MauiContext?.Services.GetService<IUserNotifier>();
-            notifier?.ShowNotification($"Descargando SonoCode v{info.LatestVersion}...");
-
-            bool ok = await updater.DownloadAndInstallAsync(info.DownloadUrl);
-            if (!ok)
-            {
-                await DisplayAlert("Error de actualización", "No se pudo descargar la actualización. Intenta nuevamente más tarde.", "Aceptar");
-            }
+            var downloadPage = new UpdateDownloadPage(updater, info);
+            await Navigation.PushModalAsync(downloadPage);
         }
         catch
         {
@@ -60,6 +59,10 @@ public partial class AppShell : Shell
             {
                 await DisplayAlert("Actualizaciones", "No se pudo comprobar si hay actualizaciones. Verifica tu conexión.", "Aceptar");
             }
+        }
+        finally
+        {
+            _isCheckingUpdates = false;
         }
     }
 }

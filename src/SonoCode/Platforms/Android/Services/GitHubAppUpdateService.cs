@@ -72,52 +72,97 @@ public sealed class GitHubAppUpdateService : IAppUpdateService
 
     public async Task<bool> DownloadAndInstallAsync(
         string downloadUrl,
-        IProgress<int>? progressPercent = null,
+        IProgress<AppUpdateProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(downloadUrl))
             return false;
 
+        var apkPath = Path.Combine(FileSystem.CacheDirectory, "SonoCode_update.apk");
+        var tmpPath = apkPath + ".tmp";
+
         try
         {
-            var apkPath = Path.Combine(FileSystem.CacheDirectory, "SonoCode_update.apk");
-            var tmpPath = apkPath + ".tmp";
             if (File.Exists(tmpPath)) File.Delete(tmpPath);
+
+            progress?.Report(new AppUpdateProgress(0, 0, -1, "Conectando con el servidor de descargas..."));
 
             using var resp = await _http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             resp.EnsureSuccessStatusCode();
 
             long total = resp.Content.Headers.ContentLength ?? -1;
+            progress?.Report(new AppUpdateProgress(0, 0, total, "Descargando actualización..."));
+
             await using var src = await resp.Content.ReadAsStreamAsync(cancellationToken);
             await using (var dst = File.Create(tmpPath))
             {
                 var buffer = new byte[81920];
                 long read = 0;
                 int lastPct = -1;
+                var lastReport = DateTime.UtcNow;
                 int n;
                 while ((n = await src.ReadAsync(buffer, cancellationToken)) > 0)
                 {
                     await dst.WriteAsync(buffer.AsMemory(0, n), cancellationToken);
                     read += n;
-                    if (total > 0)
+
+                    int pct = total > 0 ? (int)Math.Clamp(read * 100L / total, 0, 100) : 0;
+                    var now = DateTime.UtcNow;
+                    if (pct > lastPct || (now - lastReport).TotalMilliseconds >= 150 || (total > 0 && read >= total))
                     {
-                        int pct = (int)(read * 100L / total);
-                        if (pct >= lastPct + 2 || pct == 100)
-                        {
-                            lastPct = pct;
-                            progressPercent?.Report(pct);
-                        }
+                        lastPct = pct;
+                        lastReport = now;
+                        progress?.Report(new AppUpdateProgress(pct, read, total, "Descargando actualización..."));
                     }
                 }
             }
 
+            progress?.Report(new AppUpdateProgress(100, total > 0 ? total : new FileInfo(tmpPath).Length, total, "Preparando instalador de Android..."));
+
             File.Move(tmpPath, apkPath, overwrite: true);
-            LaunchApkInstaller(apkPath);
+
+            await MainThread.InvokeOnMainThreadAsync(() => LaunchApkInstaller(apkPath));
+            progress?.Report(new AppUpdateProgress(100, new FileInfo(apkPath).Length, total, "Instalador abierto. Sigue las instrucciones en pantalla."));
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(tmpPath);
+            throw;
+        }
+        catch
+        {
+            TryDelete(tmpPath);
+            return false;
+        }
+    }
+
+    public bool TryLaunchDownloadedInstaller()
+    {
+        try
+        {
+            var apkPath = Path.Combine(FileSystem.CacheDirectory, "SonoCode_update.apk");
+            if (!File.Exists(apkPath) || new FileInfo(apkPath).Length == 0)
+                return false;
+
+            MainThread.BeginInvokeOnMainThread(() => LaunchApkInstaller(apkPath));
             return true;
         }
         catch
         {
             return false;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Ignore cleanup failure
         }
     }
 

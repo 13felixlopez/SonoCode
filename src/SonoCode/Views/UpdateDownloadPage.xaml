@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="SonoCode.Views.UpdateDownloadPage"
+             Shell.NavBarIsVisible="False"
+             BackgroundColor="{StaticResource BgPrimary}"
+             Title="Actualización">
+
+    <Grid RowDefinitions="Auto,*,Auto"
+          Padding="22,36,22,26"
+          RowSpacing="18">
+
+        <!-- Header -->
+        <VerticalStackLayout Grid.Row="0" Spacing="10" HorizontalOptions="Center">
+            <Border StrokeShape="RoundRectangle 18"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeThickness="1"
+                    BackgroundColor="{StaticResource BgCard}"
+                    WidthRequest="68"
+                    HeightRequest="68"
+                    HorizontalOptions="Center">
+                <Image Source="sonocode_logo.png"
+                       Aspect="AspectFill"
+                       SemanticProperties.Description="Logo de SonoCode" />
+            </Border>
+
+            <Label Text="Actualización de SonoCode"
+                   FontSize="22"
+                   FontAttributes="Bold"
+                   HorizontalTextAlignment="Center"
+                   TextColor="{StaticResource TextPrimary}" />
+
+            <Border BackgroundColor="{StaticResource BgElevated}"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 12"
+                    Padding="12,5"
+                    HorizontalOptions="Center">
+                <Label x:Name="VersionBadgeLabel"
+                       Text="v1.0.0 → v1.1.0"
+                       FontSize="12"
+                       FontAttributes="Bold"
+                       CharacterSpacing="0.5"
+                       TextColor="{StaticResource AccentCyan}" />
+            </Border>
+        </VerticalStackLayout>
+
+        <!-- Center Progress Card -->
+        <ScrollView Grid.Row="1" VerticalScrollBarVisibility="Never">
+            <VerticalStackLayout Spacing="16" VerticalOptions="Center">
+                <Border BackgroundColor="{StaticResource BgCard}"
+                        Stroke="{StaticResource BorderSubtle}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 20"
+                        Padding="20">
+                    <VerticalStackLayout Spacing="14">
+
+                        <!-- Percentage + Bytes row -->
+                        <Grid ColumnDefinitions="Auto,*,Auto" VerticalOptions="End">
+                            <Label x:Name="PercentLabel"
+                                   Text="0%"
+                                   FontSize="34"
+                                   FontAttributes="Bold"
+                                   TextColor="{StaticResource AccentCyan}"
+                                   VerticalOptions="End" />
+
+                            <ActivityIndicator x:Name="BusySpinner"
+                                               Grid.Column="1"
+                                               IsRunning="True"
+                                               IsVisible="True"
+                                               Color="{StaticResource AccentCyan}"
+                                               WidthRequest="20"
+                                               HeightRequest="20"
+                                               HorizontalOptions="Start"
+                                               VerticalOptions="Center"
+                                               Margin="10,0,0,4" />
+
+                            <Label x:Name="BytesLabel"
+                                   Grid.Column="2"
+                                   Text="Preparando..."
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{StaticResource TextSecondary}"
+                                   VerticalOptions="End"
+                                   Margin="0,0,0,6" />
+                        </Grid>
+
+                        <!-- Progress Bar -->
+                        <ProgressBar x:Name="DownloadProgressBar"
+                                     Progress="0"
+                                     ProgressColor="{StaticResource AccentCyan}"
+                                     BackgroundColor="{StaticResource BgElevated}"
+                                     HeightRequest="10" />
+
+                        <!-- Status text -->
+                        <Label x:Name="StatusLabel"
+                               Text="Conectando con el servidor de descargas..."
+                               FontSize="14"
+                               TextColor="{StaticResource TextPrimary}"
+                               LineBreakMode="WordWrap" />
+
+                        <Label x:Name="HintLabel"
+                               Text="No cierres la aplicación mientras se descarga el paquete de instalación."
+                               FontSize="12"
+                               TextColor="{StaticResource TextSecondary}"
+                               LineBreakMode="WordWrap" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Optional Release Notes Card -->
+                <Border x:Name="NotesCard"
+                        IsVisible="False"
+                        BackgroundColor="{StaticResource BgCard}"
+                        Stroke="{StaticResource BorderSubtle}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 16"
+                        Padding="16">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="NOVEDADES DE ESTA VERSIÓN"
+                               FontSize="11"
+                               FontAttributes="Bold"
+                               CharacterSpacing="1"
+                               TextColor="{StaticResource AccentCyan}" />
+                        <Label x:Name="NotesLabel"
+                               FontSize="13"
+                               TextColor="{StaticResource TextSecondary}"
+                               LineBreakMode="WordWrap" />
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Action Buttons -->
+        <VerticalStackLayout Grid.Row="2" Spacing="10">
+            <Button x:Name="PrimaryActionButton"
+                    Text="Reintentar descarga"
+                    Style="{StaticResource PrimaryButton}"
+                    IsVisible="False"
+                    Clicked="OnPrimaryActionClicked" />
+
+            <Button x:Name="SecondaryActionButton"
+                    Text="Cancelar descarga"
+                    Style="{StaticResource SecondaryButton}"
+                    Clicked="OnSecondaryActionClicked" />
+        </VerticalStackLayout>
+
+    </Grid>
+</ContentPage>
