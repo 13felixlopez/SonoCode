@@ -42,14 +42,13 @@ SonoCode.sln
 
 ### Cómo funciona la compresión y lectura óptica
 
-1. **Codec `Opus` (`Concentus` / `OpusAudioCodec.cs`) + `Base45` (RFC 9285):**
-   - Comprime hasta 6 segundos de voz/audio usando **Opus SILK/VoIP** (el mismo estándar de WhatsApp y Discord, con VBR y DTX) a **2.6–5.2 kbps** para voz prácticamente idéntica a la original, sin efecto robot.
-   - Codifica el flujo binario en **Base45 Alphanumeric Mode (`SC1:...`)**, logrando máxima densidad dentro de un **QR estándar ISO** (`QRCoder`) con módulos en **cápsulas y puntos redondeados** aptos para tatuaje.
-2. **Escáner en Vivo con Google ML Kit (`BarcodeScanning.Native.Maui`) + `ZXing.Net`:**
-   - Al tocar **Usar cámara**, se abre un visor en vivo que detecta y reproduce el QR en **~50 ms** desde pantallas de PC, papel o piel, sin necesidad de tomar foto manual.
-   - `Subir PNG` soporta tanto el chunk `sNDa` (audio original HD) como la decodificación visual de capturas/fotos (`ZXing.Net`) y compatibilidad hacia atrás con `SonoMatrix` (`MBE-LPC v4`).
-3. **Mejora de claridad on-device con `Microsoft.ML.OnnxRuntime` (`OnnxAudioEnhancer.cs`):**
-   - Pipeline local (cero subidas a servidores): si hay un modelo ONNX local en `models/voice_enhance.onnx`, ejecuta inferencia neuronal en el dispositivo; y siempre aplica un post-procesador vocal de estudio (presencia + compresión suave) 100% offline.
+1. **Codec Neuronal `SNAC 24 kHz` (`SnacOnnxAudioCodec.cs` + `SnacTokenPacker.cs`) — 0.98 kbps (~123 B/s):**
+   - Usa **`Microsoft.ML.OnnxRuntime`** en el teléfono con los modelos públicos INT8 de `onnx-community/snac_24khz-ONNX` (licencia MIT, descarga única de ~53 MB con el botón **Activar IA** → luego **100% offline para siempre**, cero subidas a servidores).
+   - Empaqueta tokens discretos multi-escala de 12 bits en Base45 (`SC2:...`), logrando **hasta 12 segundos de audio a 24 kHz en un QR mucho más simple y con menos cuadros**.
+2. **Codec `Opus` (`Concentus` / `OpusAudioCodec.cs`) + `Base45` (Fallback 100% offline inmediato):**
+   - Si todavía no se activó la IA SNAC, usa **Opus SILK/VoIP** (`SC1:...`) sin requerir descarga previa.
+3. **Escáner en Vivo con Google ML Kit (`BarcodeScanning.Native.Maui`) + `ZXing.Net`:**
+   - Al tocar **Usar cámara**, se abre un visor en vivo que detecta y reproduce tanto códigos **`SC2:` (IA SNAC 24kHz)** como **`SC1:` (Opus)** en **~50 ms** desde pantallas de PC, papel o piel.
 
 ---
 

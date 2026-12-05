@@ -374,6 +374,31 @@ public class CardRoundTripTests
     }
 
     [Fact]
+    public void SnacTokenPacker_10SecondsOf24kHzTokens_RoundTripsBitExactInCompactQr()
+    {
+        // 10 seconds of SNAC 24kHz = 117 frames (117 L0, 234 L1, 468 L2 = 819 tokens of 12 bits)
+        var rng = new Random(77);
+        int l0 = 117;
+        var c0 = Enumerable.Range(0, l0).Select(_ => rng.Next(0, 4096)).ToArray();
+        var c1 = Enumerable.Range(0, l0 * 2).Select(_ => rng.Next(0, 4096)).ToArray();
+        var c2 = Enumerable.Range(0, l0 * 4).Select(_ => rng.Next(0, 4096)).ToArray();
+
+        var packed = SonoCode.Core.Audio.SnacTokenPacker.Pack(c0, c1, c2, durationMs: 10_000);
+        var qrText = QrOpusCodec.EncodeSnacToQrText(packed);
+
+        // ~1,238 bytes for 10 full seconds of 24kHz studio-grade audio!
+        Assert.True(packed.Length <= 1300, $"Expected compact SNAC payload <= 1300B, got {packed.Length}B.");
+        Assert.StartsWith("SC2:", qrText);
+        Assert.True(QrOpusCodec.TryExtractSnacBytes(qrText, out var extracted));
+        Assert.NotNull(extracted);
+        Assert.True(SonoCode.Core.Audio.SnacTokenPacker.TryUnpack(extracted!, out var r0, out var r1, out var r2, out int durMs));
+        Assert.Equal(10_000, durMs);
+        Assert.Equal(c0, r0);
+        Assert.Equal(c1, r1);
+        Assert.Equal(c2, r2);
+    }
+
+    [Fact]
     public void Decode_PlainImageWithoutSonoCode_ReturnsGracefulFailure()
     {
         var engine = new SonoCodeEngine();

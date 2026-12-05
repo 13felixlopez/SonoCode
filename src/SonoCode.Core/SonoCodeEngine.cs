@@ -11,7 +11,8 @@ public sealed class SonoCodeEngine
         ProcessedAudio audio,
         string title,
         CardTheme theme = CardTheme.Midnight,
-        byte[]? logoPngBytes = null)
+        byte[]? logoPngBytes = null,
+        byte[]? snacNeuralPayload = null)
     {
         ArgumentNullException.ThrowIfNull(audio);
 
@@ -23,12 +24,21 @@ public sealed class SonoCodeEngine
         }
 
         var spectralData = WaveformAnalyzer.Analyze(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
-        var opusPayload = OpusAudioCodec.Encode(
-            audio.PcmSamplesMono,
-            audio.PcmSampleRate,
-            audio.DurationMs,
-            OpusAudioCodec.MaxQrBinaryBytes);
-        var cardPng = CardRenderer.RenderCardPng(spectralData, title, theme, logoPngBytes, lpcPayload: null, opusPayload: opusPayload);
+        byte[]? opusPayload = snacNeuralPayload is { Length: > 0 }
+            ? null
+            : OpusAudioCodec.Encode(
+                audio.PcmSamplesMono,
+                audio.PcmSampleRate,
+                audio.DurationMs,
+                OpusAudioCodec.MaxQrBinaryBytes);
+        var cardPng = CardRenderer.RenderCardPng(
+            spectralData,
+            title,
+            theme,
+            logoPngBytes,
+            lpcPayload: null,
+            opusPayload: opusPayload,
+            snacNeuralPayload: snacNeuralPayload);
         var payload = new AudioPayload(audio.Format, audio.DurationMs, audio.CompressedAudioBytes);
 
         return PngAudioCodec.Embed(cardPng, payload);

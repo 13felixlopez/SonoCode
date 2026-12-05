@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SonoCode.Core;
+using SonoCode.Core.Imaging;
 using SonoCode.Core.Interfaces;
 using SonoCode.Core.Models;
 
@@ -11,6 +12,7 @@ public partial class ScanViewModel : ObservableObject, IDisposable
     private readonly SonoCodeEngine _engine;
     private readonly IAudioPlayer _audioPlayer;
     private readonly INeuralAudioEnhancer _audioEnhancer;
+    private readonly INeuralAudioCodec _neuralCodec;
 
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isLiveScanning;
@@ -27,11 +29,16 @@ public partial class ScanViewModel : ObservableObject, IDisposable
 
     public bool ShowEmptyState => !HasResult && !IsLiveScanning;
 
-    public ScanViewModel(SonoCodeEngine engine, IAudioPlayer audioPlayer, INeuralAudioEnhancer audioEnhancer)
+    public ScanViewModel(
+        SonoCodeEngine engine,
+        IAudioPlayer audioPlayer,
+        INeuralAudioEnhancer audioEnhancer,
+        INeuralAudioCodec neuralCodec)
     {
         _engine = engine;
         _audioPlayer = audioPlayer;
         _audioEnhancer = audioEnhancer;
+        _neuralCodec = neuralCodec;
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
             MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
@@ -133,12 +140,13 @@ public partial class ScanViewModel : ObservableObject, IDisposable
         if (IsBusy || !IsLiveScanning || string.IsNullOrWhiteSpace(qrText))
             return;
 
-        // Ignore non-SonoCode QR codes without closing the live viewfinder
-        if (!qrText.TrimStart().StartsWith("SC1:", StringComparison.Ordinal))
+        var trimmed = qrText.TrimStart();
+        if (!trimmed.StartsWith(QrOpusCodec.QrPrefix, StringComparison.Ordinal)
+            && !trimmed.StartsWith(QrOpusCodec.SnacQrPrefix, StringComparison.Ordinal))
             return;
 
         IsLiveScanning = false;
-        await DecodeQrTextAndLoadAsync(qrText);
+        await DecodeQrTextAndLoadAsync(trimmed);
     }
 
     private async Task DecodeQrTextAndLoadAsync(string qrText)
@@ -149,6 +157,46 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             IsError = false;
             HasResult = false;
             _audioPlayer.Stop();
+
+            // 1) SNAC 24kHz Neural AI QR ("SC2:...")
+            if (QrOpusCodec.TryExtractSnacBytes(qrText, out var snacBytes) && snacBytes is not null)
+            {
+                if (!_neuralCodec.IsReady)
+                {
+                    StatusMessage = "Código IA SNAC detectado. Descargando decodificador 24kHz (una sola vez)...";
+                    var progress = new Progress<string>(msg =>
+                        MainThread.BeginInvokeOnMainThread(() => StatusMessage = msg));
+                    bool ready = await _neuralCodec.EnsureModelsReadyAsync(progress);
+                    if (!ready)
+                    {
+                        IsError = true;
+                        StatusMessage = "Este código usa IA SNAC 24kHz. Conéctate a internet una vez para descargar el decodificador offline.";
+                        return;
+                    }
+                }
+
+                StatusMessage = "Reconstruyendo audio 24 kHz con IA Neural SNAC (100% offline)...";
+                var (wavBytes, durMs) = await _neuralCodec.DecodeSnacBytesToWavAsync(snacBytes);
+                if (wavBytes is null)
+                {
+                    IsError = true;
+                    StatusMessage = "No se pudo reconstruir el audio SNAC desde este QR.";
+                    return;
+                }
+
+                await _audioPlayer.LoadAsync(wavBytes, AudioFormat.Wav);
+                HasResult = true;
+                DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero ? _audioPlayer.Duration : TimeSpan.FromMilliseconds(durMs));
+                PositionLabel = "00:00";
+                PlaybackProgress = 0;
+                ModeBadgeText = "IA NEURAL SNAC 24KHZ (OFFLINE)";
+                ModeBadgeColor = Color.FromArgb("#10B981");
+                StatusMessage = "Audio 24 kHz reconstruido por IA Neural SNAC 100% offline.";
+                _audioPlayer.Play();
+                return;
+            }
+
+            // 2) Opus QR ("SC1:...")
             StatusMessage = "QR detectado. Decodificando audio Opus HD...";
 
             var decodeResult = await Task.Run(() => _engine.DecodeQrText(qrText));
@@ -169,9 +217,7 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             PositionLabel = "00:00";
             PlaybackProgress = 0;
 
-            ModeBadgeText = _audioEnhancer.IsNeuralModelReady
-                ? "QR OPUS + IA NEURAL (OFFLINE)"
-                : "QR OPUS HD (100% OFFLINE)";
+            ModeBadgeText = "QR OPUS HD (100% OFFLINE)";
             ModeBadgeColor = Color.FromArgb("#10B981");
             StatusMessage = "Audio Opus decodificado al instante desde la cámara 100% offline.";
 

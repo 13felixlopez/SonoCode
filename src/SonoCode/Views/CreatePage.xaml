@@ -13,7 +13,30 @@
             <!-- Standardized Branded Header -->
             <controls:SonoHeaderView
                 SectionBadge="ESTUDIO"
-                Subtitle="Sube o graba un audio de hasta 6 segundos para máxima claridad en un código simple." />
+                Subtitle="Sube o graba un audio de hasta 12 segundos para crear tu código sonoro tatuable." />
+
+            <!-- Neural AI SNAC 24kHz Status / One-Time Download Banner -->
+            <Border BackgroundColor="{StaticResource BgCard}"
+                    Stroke="{StaticResource BorderSubtle}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 12"
+                    Padding="12,10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalOptions="Center">
+                    <Label Text="{Binding NeuralAiStatusText}"
+                           FontSize="12"
+                           TextColor="{StaticResource TextSecondary}"
+                           LineBreakMode="WordWrap"
+                           VerticalOptions="Center" />
+                    <Button Grid.Column="1"
+                            Text="Activar IA"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="12,6"
+                            FontSize="12"
+                            IsVisible="{Binding IsNeuralAiReady, Converter={StaticResource InvertedBoolConverter}}"
+                            IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                            Command="{Binding ActivateNeuralAiCommand}" />
+                </Grid>
+            </Border>
 
             <!-- Primary Actions (Upload or Record — hidden while actively recording) -->
             <Grid ColumnDefinitions="*,*"
@@ -23,13 +46,13 @@
                         Style="{StaticResource PrimaryButton}"
                         Command="{Binding PickAudioCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 6 segundos" />
+                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 12 segundos" />
                 <Button Grid.Column="1"
                         Text="Grabar audio"
                         Style="{StaticResource SecondaryButton}"
                         Command="{Binding StartRecordingCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Grabar audio con el micrófono hasta 6 segundos" />
+                        SemanticProperties.Description="Grabar audio con el micrófono hasta 12 segundos" />
             </Grid>
 
             <!-- Live Recording Panel (shown only while recording) -->
@@ -101,7 +124,7 @@
                 </Grid>
             </Border>
 
-            <!-- Interactive Trim Panel (shown when uploaded audio > 6s) -->
+            <!-- Interactive Trim Panel (shown when uploaded audio > 12s) -->
             <Border IsVisible="{Binding IsTrimming}"
                     BackgroundColor="{StaticResource BgCard}"
                     Stroke="{StaticResource AccentCyan}"
@@ -109,7 +132,7 @@
                     StrokeShape="RoundRectangle 16"
                     Padding="14">
                 <VerticalStackLayout Spacing="12">
-                    <Label Text="RECORTAR AUDIO (MÁX. 6 SEG)"
+                    <Label Text="RECORTAR AUDIO (MÁX. 12 SEG)"
                            FontSize="12"
                            FontAttributes="Bold"
                            CharacterSpacing="0.8"

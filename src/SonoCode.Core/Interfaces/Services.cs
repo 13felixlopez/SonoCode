@@ -59,3 +59,14 @@ public interface INeuralAudioEnhancer : IDisposable
     bool IsNeuralModelReady { get; }
     Task<byte[]> EnhanceWavAsync(byte[] wavBytes, CancellationToken cancellationToken = default);
 }
+
+public interface INeuralAudioCodec : IDisposable
+{
+    bool IsReady { get; }
+    bool IsDownloading { get; }
+    string StatusLabel { get; }
+
+    Task<bool> EnsureModelsReadyAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default);
+    Task<byte[]?> EncodeToSnacBytesAsync(float[] pcmMono, int sampleRate, int durationMs, CancellationToken cancellationToken = default);
+    Task<(byte[]? WavBytes, int DurationMs)> DecodeSnacBytesToWavAsync(byte[] snacBytes, CancellationToken cancellationToken = default);
+}

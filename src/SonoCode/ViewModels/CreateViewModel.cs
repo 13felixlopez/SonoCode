@@ -13,13 +13,14 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     private readonly IAudioRecorder _audioRecorder;
     private readonly IGallerySaver _gallerySaver;
     private readonly IUserNotifier _userNotifier;
+    private readonly INeuralAudioCodec _neuralCodec;
     private readonly SonoCodeEngine _engine;
 
     private ProcessedAudio? _currentAudio;
     private byte[]? _currentCardPng;
     private byte[]? _cachedLogoBytes;
 
-    // Pending file for trimming (> 6s)
+    // Pending file for trimming (> 12s)
     private string? _pendingTrimFilePath;
     private string? _pendingTrimFileName;
 
@@ -29,21 +30,23 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasCard;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isRecording;
-    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 00:06";
+    [ObservableProperty] private bool _isNeuralAiReady;
+    [ObservableProperty] private string _neuralAiStatusText = string.Empty;
+    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 00:12";
     [ObservableProperty] private double _recordingProgress;
 
-    // Trim state (> 6s audio)
+    // Trim state (> 12s audio)
     [ObservableProperty] private bool _isTrimming;
     [ObservableProperty] private double _trimTotalSeconds = 30;
     [ObservableProperty] private double _trimMaxStartSeconds = 28;
     [ObservableProperty] private double _trimStartSeconds;
-    [ObservableProperty] private double _trimMaxDurationSeconds = 6;
-    [ObservableProperty] private double _trimDurationSeconds = 6;
+    [ObservableProperty] private double _trimMaxDurationSeconds = 12;
+    [ObservableProperty] private double _trimDurationSeconds = 12;
     [ObservableProperty] private string _trimSummaryLabel = string.Empty;
     [ObservableProperty] private string _trimStartLabel = "00:00";
-    [ObservableProperty] private string _trimDurationLabel = "6 s";
+    [ObservableProperty] private string _trimDurationLabel = "12 s";
 
-    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 6 segundos para máxima claridad en un código simple y tatuable.";
+    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 12 segundos para crear tu código sonoro tatuable.";
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _durationLabel = "00:00";
@@ -59,6 +62,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         IAudioRecorder audioRecorder,
         IGallerySaver gallerySaver,
         IUserNotifier userNotifier,
+        INeuralAudioCodec neuralCodec,
         SonoCodeEngine engine)
     {
         _audioProcessor = audioProcessor;
@@ -66,7 +70,11 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _audioRecorder = audioRecorder;
         _gallerySaver = gallerySaver;
         _userNotifier = userNotifier;
+        _neuralCodec = neuralCodec;
         _engine = engine;
+
+        IsNeuralAiReady = _neuralCodec.IsReady;
+        NeuralAiStatusText = _neuralCodec.StatusLabel;
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
             MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
@@ -95,7 +103,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 var clamped = elapsed.TotalMilliseconds > SonoCodeConstants.MaxDurationMs
                     ? TimeSpan.FromMilliseconds(SonoCodeConstants.MaxDurationMs)
                     : elapsed;
-                RecordingElapsedLabel = $"{FormatTime(clamped)} / 00:06";
+                RecordingElapsedLabel = $"{FormatTime(clamped)} / 00:12";
                 RecordingProgress = Math.Clamp(clamped.TotalMilliseconds / SonoCodeConstants.MaxDurationMs, 0, 1);
             });
 
@@ -155,7 +163,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
             var result = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = "Selecciona un audio (si dura más de 6 s podrás recortarlo)",
+                PickerTitle = "Selecciona un audio (si dura más de 12 s podrás recortarlo)",
                 FileTypes = audioFileType
             });
 
@@ -201,7 +209,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 await _audioPlayer.LoadFileAsync(tempInput);
                 HasCard = false;
                 IsTrimming = true;
-                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 6 s quieres usar.";
+                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 12 s quieres usar.";
                 return;
             }
 
@@ -309,12 +317,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             IsTrimming = false;
             CleanupPendingTrimFile();
             IsError = false;
-            RecordingElapsedLabel = "00:00 / 00:06";
+            RecordingElapsedLabel = "00:00 / 00:12";
             RecordingProgress = 0;
 
             await _audioRecorder.StartRecordingAsync();
             IsRecording = true;
-            StatusMessage = "Grabando audio (máximo 6 segundos)...";
+            StatusMessage = "Grabando audio (máximo 12 segundos)...";
         }
         catch (Exception ex)
         {
@@ -356,7 +364,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _audioRecorder.CancelRecording();
         IsRecording = false;
         RecordingProgress = 0;
-        RecordingElapsedLabel = "00:00 / 00:06";
+        RecordingElapsedLabel = "00:00 / 00:12";
         IsError = false;
         StatusMessage = "Grabación cancelada.";
     }
@@ -485,6 +493,46 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         }
     }
 
+    [RelayCommand]
+    private async Task ActivateNeuralAiAsync()
+    {
+        if (IsBusy || _neuralCodec.IsDownloading) return;
+
+        try
+        {
+            IsBusy = true;
+            IsError = false;
+            var progress = new Progress<string>(msg =>
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    StatusMessage = msg;
+                    NeuralAiStatusText = msg;
+                });
+            });
+
+            bool ok = await _neuralCodec.EnsureModelsReadyAsync(progress);
+            IsNeuralAiReady = _neuralCodec.IsReady;
+            NeuralAiStatusText = _neuralCodec.StatusLabel;
+
+            if (ok && _currentAudio is not null)
+            {
+                StatusMessage = "Regenerando QR ultra-compacto con IA SNAC 24kHz...";
+                await RegenerateCardAsync();
+                StatusMessage = "QR ultra-compacto generado con IA Neural SNAC 24kHz (100% offline).";
+            }
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"Error activando IA SNAC: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     private async Task RegenerateCardAsync()
     {
         if (_currentAudio is null) return;
@@ -494,11 +542,25 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var theme = SelectedTheme;
         var audio = _currentAudio;
 
-        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo));
+        byte[]? snacPayload = null;
+        if (_neuralCodec.IsReady)
+        {
+            try
+            {
+                snacPayload = await _neuralCodec.EncodeToSnacBytesAsync(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
+            }
+            catch
+            {
+                snacPayload = null;
+            }
+        }
+
+        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload));
         _currentCardPng = pngBytes;
         HasCard = true;
+        var codecLabel = snacPayload is { Length: > 0 } ? "IA SNAC 24kHz" : "Opus HD";
         var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta HD";
-        CardSizeInfo = $"{styleLabel} • {pngBytes.Length / 1024.0:0.0} KB • Audio embebido";
+        CardSizeInfo = $"{styleLabel} • {codecLabel} • {pngBytes.Length / 1024.0:0.0} KB";
         CardPreview = ImageSource.FromStream(() => new MemoryStream(pngBytes));
     }
 

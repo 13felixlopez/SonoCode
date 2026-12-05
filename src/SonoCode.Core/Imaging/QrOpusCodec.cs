@@ -13,7 +13,8 @@ namespace SonoCode.Core.Imaging;
 /// </summary>
 public static class QrOpusCodec
 {
-    public const string QrPrefix = "SC1:";
+    public const string QrPrefix = "SC1:";     // Opus (Concentus) Base45
+    public const string SnacQrPrefix = "SC2:"; // SNAC 24kHz Neural Audio Codec Base45
 
     /// <summary>
     /// Encodes Opus binary bytes into a Base45 Alphanumeric QR string ("SC1:...").
@@ -22,6 +23,24 @@ public static class QrOpusCodec
     {
         ArgumentNullException.ThrowIfNull(opusBytes);
         return QrPrefix + Base45Codec.Encode(opusBytes);
+    }
+
+    /// <summary>
+    /// Encodes SNAC 24kHz neural token bytes into a compact Base45 Alphanumeric QR string ("SC2:...").
+    /// </summary>
+    public static string EncodeSnacToQrText(byte[] snacBytes)
+    {
+        ArgumentNullException.ThrowIfNull(snacBytes);
+        return SnacQrPrefix + Base45Codec.Encode(snacBytes);
+    }
+
+    public static bool TryExtractSnacBytes(string qrText, out byte[]? snacBytes)
+    {
+        snacBytes = null;
+        if (string.IsNullOrWhiteSpace(qrText)) return false;
+        var trimmed = qrText.Trim();
+        if (!trimmed.StartsWith(SnacQrPrefix, StringComparison.Ordinal)) return false;
+        return Base45Codec.TryDecode(trimmed[SnacQrPrefix.Length..], out snacBytes) && snacBytes is not null;
     }
 
     /// <summary>
@@ -90,13 +109,52 @@ public static class QrOpusCodec
         return TryDecodeQrText(result.Text, out wavBytes, out durationMs);
     }
 
-    /// <summary>
-    /// Draws a standard ISO QR code carrying the Opus payload using smooth, tattoo-friendly
-    /// rounded capsules and crisp finder patterns on a clean high-contrast white background.
-    /// </summary>
-    public static void DrawQrRegion(SKCanvas canvas, byte[] opusBytes, SKRect targetRect)
+    public static bool TryReadRawQrText(SKBitmap bitmap, out string? qrText)
     {
-        string qrText = EncodeToQrText(opusBytes);
+        qrText = null;
+        if (bitmap is null || bitmap.Width < 100 || bitmap.Height < 100)
+            return false;
+
+        int w = bitmap.Width;
+        int h = bitmap.Height;
+        var pixels = bitmap.Pixels;
+        var rgb = new byte[w * h * 3];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            var c = pixels[i];
+            int o = i * 3;
+            rgb[o] = c.Red;
+            rgb[o + 1] = c.Green;
+            rgb[o + 2] = c.Blue;
+        }
+
+        var reader = new BarcodeReaderGeneric
+        {
+            AutoRotate = true,
+            Options = new DecodingOptions
+            {
+                TryHarder = true,
+                TryInverted = true,
+                PossibleFormats = [BarcodeFormat.QR_CODE]
+            }
+        };
+
+        var source = new RGBLuminanceSource(rgb, w, h, RGBLuminanceSource.BitmapFormat.RGB24);
+        var result = reader.Decode(source);
+        if (result is null || string.IsNullOrEmpty(result.Text))
+            return false;
+
+        qrText = result.Text;
+        return true;
+    }
+
+    /// <summary>
+    /// Draws a standard ISO QR code carrying either a SNAC 24kHz neural payload ("SC2:...")
+    /// or an Opus payload ("SC1:...") using smooth, tattoo-friendly rounded capsules.
+    /// </summary>
+    public static void DrawQrRegion(SKCanvas canvas, byte[] payloadBytes, SKRect targetRect, bool isSnacNeural = false)
+    {
+        string qrText = isSnacNeural ? EncodeSnacToQrText(payloadBytes) : EncodeToQrText(payloadBytes);
 
         // Use ECC Level M for shorter clips (more damage tolerance for skin/tattoos),
         // and ECC Level L for longer clips to keep the QR grid as simple as possible.
