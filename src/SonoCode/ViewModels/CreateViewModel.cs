@@ -442,17 +442,27 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var page = Application.Current?.Windows.FirstOrDefault()?.Page;
         if (page is null) return;
 
-        var result = await page.DisplayPromptAsync(
-            "Firebase Storage Bucket",
-            "Ingresa el bucket de tu proyecto Firebase (ej: mi-app.firebasestorage.app). Tu audio siempre se sube cifrado con AES-128:",
+        var url = await page.DisplayPromptAsync(
+            "Supabase Project URL (1/2)",
+            "Pega la URL de tu proyecto gratis en supabase.com (ej: https://xxxxx.supabase.co):",
+            accept: "Siguiente",
+            cancel: "Cancelar",
+            placeholder: "https://xxxxx.supabase.co",
+            initialValue: _audioVault.ProjectUrl);
+
+        if (url is null) return;
+
+        var key = await page.DisplayPromptAsync(
+            "Supabase Anon Key (2/2)",
+            "Pega tu clave pública 'anon' (Project Settings → API). Tu audio siempre se sube cifrado con AES-128:",
             accept: "Guardar",
             cancel: "Cancelar",
-            placeholder: "mi-proyecto.firebasestorage.app",
-            initialValue: _audioVault.StorageBucket);
+            placeholder: "eyJhbGci...",
+            initialValue: _audioVault.AnonKey);
 
-        if (result is null) return;
+        if (key is null) return;
 
-        _audioVault.SetStorageBucket(result);
+        _audioVault.SetCloudCredentials(url, key);
         RefreshFirebaseStatus();
 
         if (_currentAudio is not null && SelectedVisualStyle == CodeVisualStyle.CloudTattooQr)
@@ -468,8 +478,8 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     {
         IsFirebaseConfigured = _audioVault.IsCloudConfigured;
         FirebaseStatusText = IsFirebaseConfigured
-            ? $"Firebase activo: {_audioVault.StorageBucket} (AES-128 + caché offline)"
-            : "Bóveda local offline activa • Configura Firebase para escanear desde otros celulares";
+            ? "Supabase activo (gratis • AES-128 + caché offline)"
+            : "Bóveda local offline • Configura Supabase (gratis, sin tarjeta) para otros celulares";
     }
 
     [RelayCommand]

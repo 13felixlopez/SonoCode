@@ -232,7 +232,7 @@ public partial class ScanViewModel : ObservableObject, IDisposable
 
                 ModeBadgeText = vaultRes.FromOfflineCache
                     ? "AUDIO ORIGINAL HD (CACHÉ OFFLINE)"
-                    : "AUDIO ORIGINAL HD (FIREBASE → OFFLINE)";
+                    : "AUDIO ORIGINAL HD (SUPABASE → OFFLINE)";
                 ModeBadgeColor = Color.FromArgb("#10B981");
                 StatusMessage = vaultRes.FromOfflineCache
                     ? "Audio original HD reproducido 100% offline desde la caché del dispositivo."

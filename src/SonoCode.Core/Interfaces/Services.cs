@@ -87,9 +87,10 @@ public sealed record VaultFetchResult(
 
 public interface IAudioVaultService
 {
-    string StorageBucket { get; }
+    string ProjectUrl { get; }
+    string AnonKey { get; }
     bool IsCloudConfigured { get; }
-    void SetStorageBucket(string bucket);
+    void SetCloudCredentials(string projectUrl, string anonKey);
 
     Task<VaultSaveResult> SaveAndUploadEncryptedAsync(
         byte[] audioBytes,

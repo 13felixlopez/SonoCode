@@ -1,6 +1,6 @@
 # SonoCode
 
-**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 60 segundos) en un **QR Tatuable ultra-simple (`29×29`, corrección de errores nivel H 30%)** con **audio 100% original HD cifrado con AES-128-GCM**, sincronizado con **Firebase Storage** y con **caché local 100% offline**.
+**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 60 segundos) en un **QR Tatuable ultra-simple (`29×29`, corrección de errores nivel H 30%)** con **audio 100% original HD cifrado con AES-128-GCM**, sincronizado con **Supabase Storage (100% gratis, sin tarjeta de crédito)** y con **caché local 100% offline**.
 
 ---
 
@@ -52,28 +52,29 @@ SonoCode.sln
 
 ---
 
-## Configurar Firebase Storage (3 pasos)
+## Configurar Supabase Storage (100% gratis, sin tarjeta de crédito)
 
 Para que **otros celulares** puedan escanear tu tatuaje QR `29×29` por primera vez y descargar el audio original HD cifrado (quedando en caché offline para siempre):
 
-1. En [Firebase Console](https://console.firebase.google.com), crea un proyecto y habilita **Storage**.
-2. Copia el nombre de tu bucket (ej: `mi-proyecto.firebasestorage.app`), abre **SonoCode → Crear**, toca el botón **Firebase** arriba a la derecha y pégalo.
-3. En **Firebase Storage → Rules**, usa estas reglas para permitir subir y leer únicamente archivos cifrados `.enc` menores a 3 MB dentro de `sonocode/`:
+1. Crea una cuenta gratuita en [supabase.com](https://supabase.com) (no pide tarjeta de crédito, incluye **1 GB gratis** ≈ 3,000 audios).
+2. Ve a **Storage → New bucket**, nómbralo **`sonocode`** y activa **Public bucket**.
+3. En **Storage → Policies** (o **SQL Editor**), agrega estas políticas para permitir subir y leer únicamente archivos cifrados `.enc`:
 
-```javascript
-rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    match /sonocode/{fileName} {
-      allow read: if fileName.matches('^[a-f0-9]{16}\\.enc$');
-      allow write: if fileName.matches('^[a-f0-9]{16}\\.enc$')
-                   && request.resource.size < 3 * 1024 * 1024;
-    }
-  }
-}
+```sql
+create policy "Allow public read sonocode"
+on storage.objects for select
+to public
+using (bucket_id = 'sonocode' and name ~ '^[a-f0-9]{16}\.enc$');
+
+create policy "Allow anon upload sonocode"
+on storage.objects for insert
+to anon
+with check (bucket_id = 'sonocode' and name ~ '^[a-f0-9]{16}\.enc$');
 ```
 
-> **Privacidad Zero-Knowledge:** El audio se cifra en el teléfono con **AES-128-GCM** antes de subirlo. La clave de descifrado **nunca se guarda en Firebase**; vive únicamente dentro del QR tatuado.
+4. Copia tu **Project URL** y tu **anon public key** desde **Project Settings → API**, abre **SonoCode → Crear**, toca el botón **Supabase** arriba a la derecha y pégalos.
+
+> **Privacidad Zero-Knowledge:** El audio se cifra en el teléfono con **AES-128-GCM** antes de subirlo. La clave de descifrado **nunca se guarda en Supabase**; vive únicamente dentro del QR tatuado.
 
 ---
 

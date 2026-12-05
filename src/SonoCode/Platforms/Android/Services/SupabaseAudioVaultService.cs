@@ -6,39 +6,43 @@ using SonoCode.Core.Models;
 namespace SonoCode.Platforms.Android.Services;
 
 /// <summary>
-/// Hybrid Firebase Storage + Local Offline Vault service with Zero-Knowledge AES-128-GCM encryption.
+/// Hybrid Supabase Storage (100% free tier, NO credit card required, 1 GB free) + Local Offline Vault
+/// with Zero-Knowledge AES-128-GCM encryption.
 /// - Local vault: FileSystem.AppDataDirectory/vault/{id}.enc (instant offline playback on this phone).
-/// - Cloud sync: Firebase Storage REST API (https://firebasestorage.googleapis.com/v0/b/{bucket}/o/...).
-///   Only encrypted blobs are uploaded; Firebase cannot read or play the audio without the key in the tattoo QR.
-/// - First scan on any other phone downloads once from Firebase and caches locally -> 100% offline forever after!
+/// - Cloud sync: Supabase Storage REST API (bucket "sonocode").
+///   Only encrypted blobs are uploaded; nobody can listen to the audio without the AES-128 key inside the tattoo QR.
+/// - First scan on any other phone downloads once from Supabase and caches locally -> 100% offline forever after!
 /// </summary>
-public sealed class FirebaseAudioVaultService : IAudioVaultService
+public sealed class SupabaseAudioVaultService : IAudioVaultService
 {
-    private const string BucketPrefKey = "SonoCode_FirebaseStorageBucket";
+    private const string UrlPrefKey = "SonoCode_SupabaseUrl";
+    private const string KeyPrefKey = "SonoCode_SupabaseAnonKey";
+    private const string BucketName = "sonocode";
 
     /// <summary>
-    /// Optional default Firebase Storage bucket (e.g. "mi-proyecto.firebasestorage.app").
-    /// Users can also configure or override it directly inside the app UI.
+    /// Optional hardcoded defaults (or configure directly inside the app via the "Supabase" button).
     /// </summary>
-    public const string DefaultStorageBucket = "";
+    public const string DefaultProjectUrl = "";
+    public const string DefaultAnonKey = "";
 
     private readonly string _vaultDir;
     private readonly HttpClient _http;
 
-    public string StorageBucket => NormalizeBucket(Preferences.Default.Get(BucketPrefKey, DefaultStorageBucket));
-    public bool IsCloudConfigured => !string.IsNullOrWhiteSpace(StorageBucket);
+    public string ProjectUrl => NormalizeUrl(Preferences.Default.Get(UrlPrefKey, DefaultProjectUrl));
+    public string AnonKey => (Preferences.Default.Get(KeyPrefKey, DefaultAnonKey) ?? string.Empty).Trim();
+    public bool IsCloudConfigured => !string.IsNullOrWhiteSpace(ProjectUrl) && !string.IsNullOrWhiteSpace(AnonKey);
 
-    public FirebaseAudioVaultService()
+    public SupabaseAudioVaultService()
     {
         _vaultDir = Path.Combine(FileSystem.AppDataDirectory, "vault");
         Directory.CreateDirectory(_vaultDir);
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
     }
 
-    public void SetStorageBucket(string bucket)
+    public void SetCloudCredentials(string projectUrl, string anonKey)
     {
-        var clean = NormalizeBucket(bucket);
-        Preferences.Default.Set(BucketPrefKey, clean);
+        Preferences.Default.Set(UrlPrefKey, NormalizeUrl(projectUrl));
+        Preferences.Default.Set(KeyPrefKey, (anonKey ?? string.Empty).Trim());
     }
 
     public async Task<VaultSaveResult> SaveAndUploadEncryptedAsync(
@@ -56,15 +60,16 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
         var localPath = GetLocalPath(idHex);
         await File.WriteAllBytesAsync(localPath, encryptedBlob, cancellationToken);
 
-        // 3) Upload encrypted blob to Firebase Storage if bucket is configured and internet is available
-        var bucket = StorageBucket;
-        if (string.IsNullOrWhiteSpace(bucket))
+        // 3) Upload encrypted blob to Supabase Storage if configured and online
+        var url = ProjectUrl;
+        var key = AnonKey;
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(key))
         {
             return new VaultSaveResult(
                 qrText,
                 idHex,
                 UploadedToCloud: false,
-                StatusNote: "Guardado en bóveda local offline. Configura tu bucket de Firebase para compartir con otros celulares.");
+                StatusNote: "Guardado en bóveda local offline. Configura Supabase (gratis, sin tarjeta) para compartir con otros celulares.");
         }
 
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
@@ -78,25 +83,29 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
 
         try
         {
-            var uploadUrl = $"https://firebasestorage.googleapis.com/v0/b/{Uri.EscapeDataString(bucket)}/o?uploadType=media&name=sonocode%2F{idHex}.enc";
-            using var content = new ByteArrayContent(encryptedBlob);
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            var uploadUrl = $"{url}/storage/v1/object/{BucketName}/{idHex}.enc";
+            using var req = new HttpRequestMessage(HttpMethod.Post, uploadUrl);
+            req.Headers.Add("apikey", key);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            req.Headers.Add("x-upsert", "true");
+            req.Content = new ByteArrayContent(encryptedBlob);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
-            using var resp = await _http.PostAsync(uploadUrl, content, cancellationToken);
+            using var resp = await _http.SendAsync(req, cancellationToken);
             if (resp.IsSuccessStatusCode)
             {
                 return new VaultSaveResult(
                     qrText,
                     idHex,
                     UploadedToCloud: true,
-                    StatusNote: "Audio HD cifrado y sincronizado en Firebase + caché local offline.");
+                    StatusNote: "Audio HD cifrado y sincronizado en Supabase + caché local offline.");
             }
 
             return new VaultSaveResult(
                 qrText,
                 idHex,
                 UploadedToCloud: false,
-                StatusNote: $"Guardado en bóveda local (Firebase respondió {(int)resp.StatusCode} — verifica reglas de Storage).");
+                StatusNote: $"Guardado en bóveda local (Supabase respondió {(int)resp.StatusCode} — verifica bucket '{BucketName}' y políticas).");
         }
         catch (Exception ex)
         {
@@ -104,14 +113,14 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
                 qrText,
                 idHex,
                 UploadedToCloud: false,
-                StatusNote: $"Guardado en bóveda local (error de red Firebase: {ex.Message}).");
+                StatusNote: $"Guardado en bóveda local (error de red Supabase: {ex.Message}).");
         }
     }
 
     public async Task<VaultFetchResult> ResolveQrAsync(string qrText, CancellationToken cancellationToken = default)
     {
         if (!CloudVaultCrypto.TryParseQrText(qrText, out string idHex, out var aesKey) || aesKey is null)
-            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, "Código QR SonoCode Cloud inválido.");
+            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, "Código QR SonoCode inválido.");
 
         // 1) Check local offline vault first (instant, 100% offline!)
         var localPath = GetLocalPath(idHex);
@@ -125,13 +134,13 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
             }
         }
 
-        // 2) Not in local cache yet -> download once from Firebase Storage and cache locally
-        var bucket = StorageBucket;
-        if (string.IsNullOrWhiteSpace(bucket))
+        // 2) Not in local cache yet -> download once from Supabase Storage and cache locally
+        var url = ProjectUrl;
+        if (string.IsNullOrWhiteSpace(url))
         {
             return new VaultFetchResult(
                 false, AudioFormat.Unknown, 0, null, false,
-                "Este tatuaje no está en la caché local y falta configurar el bucket de Firebase en la pestaña Crear.");
+                "Este tatuaje no está en caché local y falta configurar Supabase en la pestaña Crear.");
         }
 
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
@@ -143,13 +152,13 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
 
         try
         {
-            var downloadUrl = $"https://firebasestorage.googleapis.com/v0/b/{Uri.EscapeDataString(bucket)}/o/sonocode%2F{idHex}.enc?alt=media";
+            var downloadUrl = $"{url}/storage/v1/object/public/{BucketName}/{idHex}.enc";
             using var resp = await _http.GetAsync(downloadUrl, cancellationToken);
             if (!resp.IsSuccessStatusCode)
             {
                 return new VaultFetchResult(
                     false, AudioFormat.Unknown, 0, null, false,
-                    $"No se encontró el audio en Firebase (HTTP {(int)resp.StatusCode}).");
+                    $"No se encontró el audio en Supabase (HTTP {(int)resp.StatusCode}).");
             }
 
             var remoteBlob = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -165,20 +174,18 @@ public sealed class FirebaseAudioVaultService : IAudioVaultService
         }
         catch (Exception ex)
         {
-            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, $"Error al descargar desde Firebase: {ex.Message}");
+            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, $"Error al descargar desde Supabase: {ex.Message}");
         }
     }
 
     private string GetLocalPath(string idHex) => Path.Combine(_vaultDir, $"{idHex}.enc");
 
-    private static string NormalizeBucket(string? raw)
+    private static string NormalizeUrl(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-        var s = raw.Trim();
-        if (s.StartsWith("gs://", StringComparison.OrdinalIgnoreCase)) s = s[5..];
-        if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) s = s[8..];
-        int slash = s.IndexOf('/');
-        if (slash > 0) s = s[..slash];
-        return s.Trim();
+        var s = raw.Trim().TrimEnd('/');
+        if (!s.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            s = "https://" + s;
+        return s;
     }
 }

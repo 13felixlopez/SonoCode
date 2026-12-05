@@ -28,7 +28,7 @@
                            LineBreakMode="WordWrap"
                            VerticalOptions="Center" />
                     <Button Grid.Column="1"
-                            Text="Firebase"
+                            Text="Supabase"
                             Style="{StaticResource SecondaryButton}"
                             Padding="12,6"
                             FontSize="12"
