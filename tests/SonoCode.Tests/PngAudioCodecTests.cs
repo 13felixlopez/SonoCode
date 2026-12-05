@@ -23,7 +23,7 @@ public class PngAudioCodecTests
         var png = CreateSamplePng();
         var audioBytes = new byte[4096];
         Random.Shared.NextBytes(audioBytes);
-        var payload = new AudioPayload(AudioFormat.M4aAac, 45_250, audioBytes);
+        var payload = new AudioPayload(AudioFormat.M4aAac, 8_250, audioBytes);
 
         var embeddedPng = PngAudioCodec.Embed(png, payload);
 
@@ -36,7 +36,7 @@ public class PngAudioCodecTests
         Assert.Null(error);
         Assert.NotNull(extracted);
         Assert.Equal(AudioFormat.M4aAac, extracted!.Format);
-        Assert.Equal(45_250, extracted.DurationMs);
+        Assert.Equal(8_250, extracted.DurationMs);
         Assert.Equal(audioBytes, extracted.AudioBytes);
     }
 
@@ -54,7 +54,7 @@ public class PngAudioCodecTests
     public void Extract_CorruptedAudioByte_ReturnsNullWithError()
     {
         var png = CreateSamplePng();
-        var payload = new AudioPayload(AudioFormat.Mp3, 12_000, [1, 2, 3, 4, 5, 6, 7, 8]);
+        var payload = new AudioPayload(AudioFormat.Mp3, 7_000, [1, 2, 3, 4, 5, 6, 7, 8]);
         var embeddedPng = PngAudioCodec.Embed(png, payload);
 
         // Flip a byte inside the sNDa payload near the end (before IEND which is 12 bytes)
@@ -66,10 +66,10 @@ public class PngAudioCodecTests
     }
 
     [Fact]
-    public void Embed_DurationOver90Seconds_ThrowsArgumentOutOfRange()
+    public void Embed_DurationOverMaxLimit_ThrowsArgumentOutOfRange()
     {
         var png = CreateSamplePng();
-        var payload = new AudioPayload(AudioFormat.Wav, 90_001, [1, 2, 3]);
+        var payload = new AudioPayload(AudioFormat.Wav, SonoCodeConstants.MaxDurationMs + 1, [1, 2, 3]);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => PngAudioCodec.Embed(png, payload));
     }

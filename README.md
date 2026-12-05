@@ -1,6 +1,6 @@
 # SonoCode
 
-**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 90 segundos) en una **Tarjeta Sonora PNG y Código Óptico 2D (`SonoMatrix`) 100% offline** — sin servidores, sin internet y sin bases de datos externas.
+**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 10 segundos) en una **Tarjeta Sonora PNG y Código Óptico 2D (`SonoMatrix`) 100% offline** — sin servidores, sin internet y sin bases de datos externas.
 
 ---
 
@@ -10,7 +10,7 @@
 - **Doble capa de recuperación de audio:**
   1. **Modo Audio Original HD (PNG sin pérdida):** Al compartir o subir el archivo PNG original, SonoCode lee el chunk personalizado `sNDa` y reproduce el audio original exacto en HD (M4A/AAC, MP3, WAV, OGG).
   2. **Modo Óptico con Cámara (`SonoMatrix` + `MELP-Lite v3`):** Al escanear con la cámara desde una **pantalla de PC, otro celular, papel impreso o un tatuaje en cualquier tono de piel**, SonoCode decodifica el audio directamente desde los píxeles de la imagen sin ningún archivo previo.
-- **Grabación y Recorte Interactivo:** Graba directo desde el micrófono o selecciona audios largos (> 90 s) con un selector de fragmento integrado.
+- **Grabación y Recorte Interactivo:** Graba directo desde el micrófono (máx. 10 s) o selecciona audios largos (> 10 s) con un selector de fragmento integrado.
 - **Estilos Visuales:** Incluye **Stencil Tatuaje** (tinta negra pura sobre fondo blanco, 0 tonos de gris), **Medianoche**, **Papel** y **Neón**.
 - **Control de ciclo de vida del audio:** El audio se pausa automáticamente al salir de la app o apagar la pantalla (sin reproducción no deseada en segundo plano).
 
@@ -42,9 +42,9 @@ SonoCode.sln
 
 ### Cómo funciona la compresión y lectura óptica
 
-1. **Codec `MELP-Lite v3` (`LpcAudioCodec.cs`):**
-   - Comprime el audio a ultra-bajo bitrate usando **LPC de orden 10** (5 formantes vocales en *Log Area Ratios*), sonoridad graduada en 4 niveles, filtro mediano de pitch, pulso glotal **Rosenberg** y post-filtro perceptual de formantes tipo **G.729**.
-   - Aplica **transposición de canales + codificación diferencial temporal (delta) + compresión de entropía Deflate**, reduciendo entre un 40% y 65% el tamaño del payload sin pérdida adicional de calidad.
+1. **Codec `MELP-VQ v4` (`LpcAudioCodec.cs`):**
+   - Comprime el audio a ultra-bajo bitrate usando **LPC de orden 10** (5 formantes vocales en *Log Area Ratios*), **Cuantización Vectorial Adaptativa por K-Means++** (descubre el diccionario de fonemas/timbres propio de cada voz), sonoridad graduada en 4 niveles, filtro mediano de pitch, pulso glotal **Rosenberg** y post-filtro perceptual de formantes tipo **G.729**.
+   - Aplica **transposición de canales + codificación diferencial temporal (delta) + compresión de entropía Deflate**, manteniendo el código 2D compacto (`32×32` a `64×64`) sin exceder nunca la capacidad de la matriz.
 2. **Corrección de errores `Reed-Solomon GF(256)` (`ReedSolomonCodec.cs`):**
    - Bloques intercalados con 20 bytes de paridad por bloque (corrige hasta 10 bytes dañados por bloque ante reflejos, sombras o imperfecciones de la piel).
 3. **Código 2D `SonoMatrix` (`SonoMatrixCodec.cs`):**

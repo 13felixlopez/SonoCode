@@ -31,7 +31,7 @@ public class CardRoundTripTests
     public void EncodeAndDecode_FullPng_RecoversOriginalAudioHd(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 12_000);
+        var audio = CreateSyntheticAudio(durationMs: 8_000);
 
         var cardPng = engine.EncodeCard(audio, "Mi Grabación", theme);
         var decoded = engine.DecodeImage(cardPng);
@@ -39,7 +39,7 @@ public class CardRoundTripTests
         Assert.True(decoded.Success);
         Assert.Equal(DecodeMode.OriginalAudioHd, decoded.Mode);
         Assert.Equal(AudioFormat.M4aAac, decoded.AudioFormat);
-        Assert.Equal(12_000, decoded.DurationMs);
+        Assert.Equal(8_000, decoded.DurationMs);
         Assert.Equal(audio.CompressedAudioBytes, decoded.AudioBytes);
     }
 
@@ -51,7 +51,7 @@ public class CardRoundTripTests
     public void Decode_StrippedPng_FallsBackToVisualSynthesisAndRecoversDuration(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 15_000, freqHz: 440f);
+        var audio = CreateSyntheticAudio(durationMs: 9_000, freqHz: 440f);
 
         var cardPng = engine.EncodeCard(audio, "Test Visual", theme);
         var screenshotPng = PngAudioCodec.StripAudioChunk(cardPng);
@@ -61,7 +61,7 @@ public class CardRoundTripTests
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
         Assert.Equal(AudioFormat.Wav, decoded.AudioFormat);
-        Assert.Equal(15_000, decoded.DurationMs);
+        Assert.Equal(9_000, decoded.DurationMs);
         Assert.NotNull(decoded.AudioBytes);
         Assert.True(decoded.AudioBytes!.Length > 44);
     }
@@ -104,7 +104,7 @@ public class CardRoundTripTests
     public void Decode_TattooStencilOnSimulatedWarmSkinToneJpeg_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 11_000, freqHz: 523.25f);
+        var audio = CreateSyntheticAudio(durationMs: 7_000, freqHz: 523.25f);
         var cardPng = engine.EncodeCard(audio, "Tatuaje", CardTheme.TattooStencil);
 
         // Simulate photographed tattoo on warm skin tone (beige tint + slight contrast loss + JPEG)
@@ -130,14 +130,14 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(11_000, decoded.DurationMs);
+        Assert.Equal(7_000, decoded.DurationMs);
     }
 
     [Fact]
     public void Decode_PhotoOfPcScreenWithDarkBezelAndRotation_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 14_000, freqHz: 660f);
+        var audio = CreateSyntheticAudio(durationMs: 10_000, freqHz: 660f);
         var cardPng = engine.EncodeCard(audio, "Pantalla PC", CardTheme.TattooStencil);
 
         // Simulate a phone photo of a PC monitor: dark desk/bezel around the card,
@@ -161,7 +161,7 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(14_000, decoded.DurationMs);
+        Assert.Equal(10_000, decoded.DurationMs);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public class CardRoundTripTests
     public void Decode_TattooOnSkinWithUnevenShadowAndBlur_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 18_000, freqHz: 523.25f);
+        var audio = CreateSyntheticAudio(durationMs: 10_000, freqHz: 523.25f);
         var cardPng = engine.EncodeCard(audio, "Tatuaje Brazo", CardTheme.TattooStencil);
 
         // Simulate real arm tattoo: warm skin tone + slight blur (healed ink) + diagonal shadow gradient
@@ -237,7 +237,7 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(18_000, decoded.DurationMs);
+        Assert.Equal(10_000, decoded.DurationMs);
     }
 
     [Fact]
@@ -310,6 +310,41 @@ public class CardRoundTripTests
         Assert.True(SonoCode.Core.Audio.LpcAudioCodec.TryDecodeToWav(lpcBytes, out var wav, out int durMs));
         Assert.NotNull(wav);
         Assert.Equal(6_000, durMs);
+    }
+
+    [Fact]
+    public void MelpVqV4_NoisyComplex10SecondVoice_NeverOverflowsAndDecodesCleanly()
+    {
+        // Stress test: 10 seconds of complex changing speech-like formants + realistic microphone noise
+        int sampleRate = 16000;
+        int durationMs = 10_000;
+        var pcm = new float[sampleRate * 10];
+        var rng = new Random(99);
+        for (int i = 0; i < pcm.Length; i++)
+        {
+            float t = (float)i / sampleRate;
+            float f0 = 130f + 90f * MathF.Sin(2f * MathF.PI * 0.7f * t) + 40f * MathF.Cos(2f * MathF.PI * 1.9f * t);
+            float voice = 0.5f * MathF.Sin(2f * MathF.PI * f0 * t)
+                        + 0.25f * MathF.Sin(2f * MathF.PI * f0 * 2.1f * t)
+                        + 0.15f * MathF.Sin(2f * MathF.PI * f0 * 3.4f * t);
+            float micNoise = (float)(rng.NextDouble() * 2.0 - 1.0) * 0.18f;
+            pcm[i] = voice + micNoise;
+        }
+
+        var fakeM4a = new byte[512];
+        var audio = new ProcessedAudio("Voz Ruidosa 10s", AudioFormat.M4aAac, durationMs, fakeM4a, pcm, sampleRate);
+        var engine = new SonoCodeEngine();
+
+        // Must NEVER throw capacity overflow
+        var cardPng = engine.EncodeCard(audio, "Voz 10s", CardTheme.TattooStencil);
+        var stripped = PngAudioCodec.StripAudioChunk(cardPng);
+
+        var decoded = engine.DecodeImage(stripped);
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(10_000, decoded.DurationMs);
+        Assert.NotNull(decoded.AudioBytes);
+        Assert.True(decoded.AudioBytes!.Length > 44);
     }
 
     [Fact]

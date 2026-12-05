@@ -13,7 +13,7 @@
             <!-- Standardized Branded Header -->
             <controls:SonoHeaderView
                 SectionBadge="ESTUDIO"
-                Subtitle="Sube o graba un audio de hasta 90 segundos para crear su Tarjeta Sonora PNG." />
+                Subtitle="Sube o graba un audio de hasta 10 segundos para crear tu código sonoro tatuable." />
 
             <!-- Primary Actions (Upload or Record — hidden while actively recording) -->
             <Grid ColumnDefinitions="*,*"
@@ -23,13 +23,13 @@
                         Style="{StaticResource PrimaryButton}"
                         Command="{Binding PickAudioCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 90 segundos" />
+                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 10 segundos" />
                 <Button Grid.Column="1"
                         Text="Grabar audio"
                         Style="{StaticResource SecondaryButton}"
                         Command="{Binding StartRecordingCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Grabar audio con el micrófono hasta 90 segundos" />
+                        SemanticProperties.Description="Grabar audio con el micrófono hasta 10 segundos" />
             </Grid>
 
             <!-- Live Recording Panel (shown only while recording) -->
@@ -101,7 +101,7 @@
                 </Grid>
             </Border>
 
-            <!-- Interactive Trim Panel (shown when uploaded audio > 90s) -->
+            <!-- Interactive Trim Panel (shown when uploaded audio > 10s) -->
             <Border IsVisible="{Binding IsTrimming}"
                     BackgroundColor="{StaticResource BgCard}"
                     Stroke="{StaticResource AccentCyan}"
@@ -109,7 +109,7 @@
                     StrokeShape="RoundRectangle 16"
                     Padding="14">
                 <VerticalStackLayout Spacing="12">
-                    <Label Text="RECORTAR AUDIO (MÁX. 90 SEG)"
+                    <Label Text="RECORTAR AUDIO (MÁX. 10 SEG)"
                            FontSize="12"
                            FontAttributes="Bold"
                            CharacterSpacing="0.8"
@@ -140,7 +140,7 @@
                                 ThumbColor="{StaticResource AccentCyan}" />
                     </VerticalStackLayout>
 
-                    <!-- Duration slider (5s .. 90s) -->
+                    <!-- Duration slider (2s .. 10s) -->
                     <VerticalStackLayout Spacing="2">
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="Duración del fragmento"
@@ -152,7 +152,7 @@
                                    FontAttributes="Bold"
                                    TextColor="{StaticResource AccentCyan}" />
                         </Grid>
-                        <Slider Minimum="5"
+                        <Slider Minimum="2"
                                 Maximum="{Binding TrimMaxDurationSeconds}"
                                 Value="{Binding TrimDurationSeconds}"
                                 MinimumTrackColor="{StaticResource AccentViolet}"

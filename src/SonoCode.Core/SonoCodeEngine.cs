@@ -19,7 +19,7 @@ public sealed class SonoCodeEngine
         {
             throw new ArgumentOutOfRangeException(
                 nameof(audio),
-                $"El audio dura {audio.DurationMs / 1000.0:0.0} segundos. El máximo permitido es 90 segundos.");
+                $"El audio dura {audio.DurationMs / 1000.0:0.0} segundos. El máximo permitido es {SonoCodeConstants.MaxDurationSeconds} segundos.");
         }
 
         var spectralData = WaveformAnalyzer.Analyze(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
