@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
 using SonoCode.Core.Models;
 
@@ -27,6 +28,7 @@ public static class LpcAudioCodec
     private const byte MagicByte = 0x53; // 'S'
     private const byte CodecVersionV1 = 1;
     private const byte CodecVersionV2 = 2;
+    private const byte CodecVersionV3 = 3; // Channel-transposed temporal delta + Deflate entropy coding
     private const double PreEmphasis = 0.92;
 
     private const double MinPitchHz = 75.0;
@@ -43,7 +45,9 @@ public static class LpcAudioCodec
     private const double GainRangeDb = 54.0;
 
     /// <summary>
-    /// Compresses mono PCM audio into a compact MELP-Lite (v2) binary stream fitting within maxBytes.
+    /// Compresses mono PCM audio into an ultra-compact MELP-Lite (v3) binary stream using
+    /// channel-transposed temporal delta coding + Deflate entropy compression so the resulting
+    /// 2D SonoMatrix is far less dense (larger modules, easier to tattoo and scan) without losing quality.
     /// </summary>
     public static byte[] Encode(float[] pcmMono, int sampleRate, int durationMs, int maxBytes = 920)
     {
@@ -55,26 +59,44 @@ public static class LpcAudioCodec
         var pcm8k = ResampleTo8kHz(pcmMono, sampleRate);
         RemoveDcOffset(pcm8k);
 
-        // 2) Compute optimal frame duration (ms) so the entire clip fits within maxBytes
-        // Header = 7 bytes; each V2 frame = 40 bits (5 bytes)
-        int maxFrames = Math.Max(12, ((maxBytes - 7) * 8) / BitsPerFrameV2);
-        double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
-        int frameMs = (int)Math.Ceiling(actualDurationMs / maxFrames);
-        frameMs = Math.Clamp(frameMs, 24, 130);
-
-        int frameStep = Math.Max(1, TargetSampleRate * frameMs / 1000);
-        int analysisLen = Math.Max(240, frameStep + 80); // >= 30 ms analysis window
-        int frameCount = Math.Min(maxFrames, Math.Max(1, (int)Math.Ceiling((double)pcm8k.Length / frameStep)));
-
-        // 3) Pre-emphasis
         var preEmph = new double[pcm8k.Length];
         preEmph[0] = pcm8k[0];
         for (int i = 1; i < pcm8k.Length; i++)
             preEmph[i] = pcm8k[i] - PreEmphasis * pcm8k[i - 1];
 
-        // 4) Analyze each frame
+        double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
+
+        // Start with high temporal resolution (20 ms = 50 fps) thanks to v3 entropy compression,
+        // and only widen frameMs if the compressed stream still exceeds maxBytes.
+        int frameMs = 20;
+        byte[]? bestPayload = null;
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            var frames = AnalyzeFrames(pcm8k, preEmph, frameMs, out double globalMaxGain);
+            var candidate = PackBestVersion(frames, globalMaxGain, frameMs, durationMs);
+            bestPayload = candidate;
+
+            if (candidate.Length <= maxBytes || frameMs >= 130)
+                break;
+
+            // Scale frameMs proportionally to fit cleanly inside maxBytes on the next pass
+            double ratio = (double)candidate.Length / Math.Max(16, maxBytes - 12);
+            int nextFrameMs = (int)Math.Ceiling(frameMs * Math.Max(1.22, ratio * 1.08));
+            frameMs = Math.Clamp(nextFrameMs, frameMs + 4, 130);
+        }
+
+        return bestPayload!;
+    }
+
+    private static LpcFrame[] AnalyzeFrames(double[] pcm8k, double[] preEmph, int frameMs, out double globalMaxGain)
+    {
+        int frameStep = Math.Max(1, TargetSampleRate * frameMs / 1000);
+        int analysisLen = Math.Max(240, frameStep + 80); // >= 30 ms analysis window
+        int frameCount = Math.Max(1, (int)Math.Ceiling((double)pcm8k.Length / frameStep));
+
         var frames = new LpcFrame[frameCount];
-        double globalMaxGain = 1e-6;
+        globalMaxGain = 1e-6;
         var window = new double[analysisLen];
         for (int i = 0; i < analysisLen; i++)
             window[i] = 0.54 - 0.46 * Math.Cos(2.0 * Math.PI * i / (analysisLen - 1));
@@ -98,14 +120,12 @@ public static class LpcAudioCodec
                 energyRaw += rawWindow[i] * rawWindow[i];
             }
 
-            // Autocorrelation R[0..10] with slight lag windowing (bandwidth expansion prevents sharp metallic peaks)
             var r = new double[LpcOrderV2 + 1];
             for (int lag = 0; lag <= LpcOrderV2; lag++)
             {
                 double sum = 0.0;
                 for (int i = 0; i < analysisLen - lag; i++)
                     sum += windowed[i] * windowed[i + lag];
-                // Subtle Gaussian lag window (60 Hz bandwidth expansion) -> much warmer formants
                 double bwExpand = Math.Exp(-0.5 * Math.Pow(2.0 * Math.PI * 55.0 * lag / TargetSampleRate, 2));
                 r[lag] = sum * bwExpand;
             }
@@ -130,7 +150,7 @@ public static class LpcAudioCodec
             frames[f] = new LpcFrame(voicingLevel, pitchHz, rmsGain, lars);
         }
 
-        // 5) 3-point median filter on pitch to kill robotic octave-jump glitches
+        // 3-point median filter on pitch to kill robotic octave-jump glitches
         if (frameCount >= 3)
         {
             var rawPitches = frames.Select(x => x.PitchHz).ToArray();
@@ -143,47 +163,123 @@ public static class LpcAudioCodec
             }
         }
 
-        // 6) Bit-pack header (7 bytes) + V2 frames (40 bits = 5 bytes each)
-        int payloadBytes = 7 + (frameCount * BitsPerFrameV2 + 7) / 8;
-        var output = new byte[payloadBytes];
-        output[0] = MagicByte;
-        output[1] = CodecVersionV2;
-        output[2] = (byte)frameMs;
-        BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(3, 2), (ushort)frameCount);
-        BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(5, 2), (ushort)Math.Clamp((int)Math.Round(durationMs / 10.0), 1, 9000));
+        return frames;
+    }
 
-        int bitPos = 7 * 8;
+    private static byte[] PackBestVersion(LpcFrame[] frames, double globalMaxGain, int frameMs, int durationMs)
+    {
+        int frameCount = frames.Length;
         double logPitchSpan = Math.Log(MaxPitchHz / MinPitchHz);
+        ushort durEnc = (ushort)Math.Clamp((int)Math.Round(durationMs / 10.0), 1, 9000);
+
+        // Quantize all parameters once
+        var voicingQ = new byte[frameCount];
+        var pitchQ = new byte[frameCount];
+        var gainQ = new byte[frameCount];
+        var larQ = new byte[LpcOrderV2][];
+        for (int i = 0; i < LpcOrderV2; i++) larQ[i] = new byte[frameCount];
 
         for (int f = 0; f < frameCount; f++)
         {
             var fr = frames[f];
-            WriteBits(output, ref bitPos, Math.Clamp(fr.VoicingLevel, 0, 3), 2);
+            voicingQ[f] = (byte)Math.Clamp(fr.VoicingLevel, 0, 3);
 
-            int pitchQ = 0;
+            int pq = 0;
             if (fr.VoicingLevel > 0)
             {
                 double normP = Math.Log(Math.Clamp(fr.PitchHz, MinPitchHz, MaxPitchHz) / MinPitchHz) / logPitchSpan;
-                pitchQ = Math.Clamp((int)Math.Round(normP * 63.0), 0, 63);
+                pq = Math.Clamp((int)Math.Round(normP * 63.0), 0, 63);
             }
-            WriteBits(output, ref bitPos, pitchQ, 6);
+            pitchQ[f] = (byte)pq;
 
             double dbRel = 20.0 * Math.Log10(Math.Max(1e-7, fr.Gain) / globalMaxGain);
             double normGain = Math.Clamp((dbRel + GainRangeDb) / GainRangeDb, 0.0, 1.0);
-            int gainQ = fr.Gain < globalMaxGain * 0.003 ? 0 : Math.Clamp((int)Math.Round(normGain * 31.0), 1, 31);
-            WriteBits(output, ref bitPos, gainQ, 5);
+            int gq = fr.Gain < globalMaxGain * 0.003 ? 0 : Math.Clamp((int)Math.Round(normGain * 31.0), 1, 31);
+            gainQ[f] = (byte)gq;
 
             for (int i = 0; i < LpcOrderV2; i++)
             {
                 int bits = LarBitsV2[i];
                 int maxVal = (1 << bits) - 1;
                 double normLar = Math.Clamp((fr.Lars[i] + LarMaxAbsV2[i]) / (2.0 * LarMaxAbsV2[i]), 0.0, 1.0);
-                int q = Math.Clamp((int)Math.Round(normLar * maxVal), 0, maxVal);
-                WriteBits(output, ref bitPos, q, bits);
+                larQ[i][f] = (byte)Math.Clamp((int)Math.Round(normLar * maxVal), 0, maxVal);
             }
         }
 
-        return output;
+        // Build V3: channel-transposed temporal delta coding + Deflate(SmallestSize)
+        var transposed = new byte[(3 + LpcOrderV2) * frameCount];
+        int pos = 0;
+        WriteDeltaChannel(voicingQ, transposed, ref pos);
+        WriteDeltaChannel(pitchQ, transposed, ref pos);
+        WriteDeltaChannel(gainQ, transposed, ref pos);
+        for (int i = 0; i < LpcOrderV2; i++)
+            WriteDeltaChannel(larQ[i], transposed, ref pos);
+
+        byte[] compressed;
+        using (var ms = new MemoryStream())
+        {
+            using (var ds = new DeflateStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
+                ds.Write(transposed, 0, transposed.Length);
+            compressed = ms.ToArray();
+        }
+
+        int v3Len = 7 + compressed.Length;
+        int v2Len = 7 + (frameCount * BitsPerFrameV2 + 7) / 8;
+
+        if (v3Len < v2Len)
+        {
+            var v3 = new byte[v3Len];
+            v3[0] = MagicByte;
+            v3[1] = CodecVersionV3;
+            v3[2] = (byte)frameMs;
+            BinaryPrimitives.WriteUInt16LittleEndian(v3.AsSpan(3, 2), (ushort)frameCount);
+            BinaryPrimitives.WriteUInt16LittleEndian(v3.AsSpan(5, 2), durEnc);
+            Buffer.BlockCopy(compressed, 0, v3, 7, compressed.Length);
+            return v3;
+        }
+
+        // Fallback to raw V2 if compression did not shrink very tiny clips
+        var v2 = new byte[v2Len];
+        v2[0] = MagicByte;
+        v2[1] = CodecVersionV2;
+        v2[2] = (byte)frameMs;
+        BinaryPrimitives.WriteUInt16LittleEndian(v2.AsSpan(3, 2), (ushort)frameCount);
+        BinaryPrimitives.WriteUInt16LittleEndian(v2.AsSpan(5, 2), durEnc);
+
+        int bitPos = 7 * 8;
+        for (int f = 0; f < frameCount; f++)
+        {
+            WriteBits(v2, ref bitPos, voicingQ[f], 2);
+            WriteBits(v2, ref bitPos, pitchQ[f], 6);
+            WriteBits(v2, ref bitPos, gainQ[f], 5);
+            for (int i = 0; i < LpcOrderV2; i++)
+                WriteBits(v2, ref bitPos, larQ[i][f], LarBitsV2[i]);
+        }
+
+        return v2;
+    }
+
+    private static void WriteDeltaChannel(byte[] src, byte[] dst, ref int pos)
+    {
+        byte prev = 0;
+        for (int i = 0; i < src.Length; i++)
+        {
+            dst[pos++] = (byte)(src[i] - prev);
+            prev = src[i];
+        }
+    }
+
+    private static byte[] ReadDeltaChannel(byte[] src, int count, ref int pos)
+    {
+        var dst = new byte[count];
+        byte prev = 0;
+        for (int i = 0; i < count; i++)
+        {
+            byte val = (byte)(prev + src[pos++]);
+            dst[i] = val;
+            prev = val;
+        }
+        return dst;
     }
 
     /// <summary>
@@ -201,53 +297,102 @@ public static class LpcAudioCodec
             return false;
 
         byte version = lpcBytes[1];
-        if (version != CodecVersionV1 && version != CodecVersionV2)
+        if (version != CodecVersionV1 && version != CodecVersionV2 && version != CodecVersionV3)
             return false;
 
-        int order = version == CodecVersionV2 ? LpcOrderV2 : LpcOrderV1;
-        int bitsPerFrame = version == CodecVersionV2 ? BitsPerFrameV2 : BitsPerFrameV1;
-        int[] larBits = version == CodecVersionV2 ? LarBitsV2 : LarBitsV1;
-        double[] larMaxAbs = version == CodecVersionV2 ? LarMaxAbsV2 : LarMaxAbsV1;
+        int order = version == CodecVersionV1 ? LpcOrderV1 : LpcOrderV2;
+        int bitsPerFrame = version == CodecVersionV1 ? BitsPerFrameV1 : BitsPerFrameV2;
+        int[] larBits = version == CodecVersionV1 ? LarBitsV1 : LarBitsV2;
+        double[] larMaxAbs = version == CodecVersionV1 ? LarMaxAbsV1 : LarMaxAbsV2;
 
         int frameMs = lpcBytes[2];
         int frameCount = BinaryPrimitives.ReadUInt16LittleEndian(lpcBytes.AsSpan(3, 2));
         int encodedDurationMs = BinaryPrimitives.ReadUInt16LittleEndian(lpcBytes.AsSpan(5, 2)) * 10;
-        if (frameMs < 15 || frameMs > 150 || frameCount < 1 || frameCount > 4000)
+        if (frameMs < 15 || frameMs > 150 || frameCount < 1 || frameCount > 4500)
             return false;
 
-        int requiredBytes = 7 + (frameCount * bitsPerFrame + 7) / 8;
-        if (lpcBytes.Length < requiredBytes)
-            return false;
-
-        // Unpack frames
+        // Unpack frames (V3 deflated channel-delta OR V1/V2 raw bit-packed)
         var frames = new LpcFrame[frameCount];
-        int bitPos = 7 * 8;
         double logPitchSpan = Math.Log(MaxPitchHz / MinPitchHz);
 
-        for (int f = 0; f < frameCount; f++)
+        if (version == CodecVersionV3)
         {
-            int voicingLevel = version == CodecVersionV2
-                ? ReadBits(lpcBytes, ref bitPos, 2)
-                : (ReadBits(lpcBytes, ref bitPos, 1) == 1 ? 3 : 0);
-
-            int pitchQ = ReadBits(lpcBytes, ref bitPos, 6);
-            int gainQ = ReadBits(lpcBytes, ref bitPos, 5);
-
-            double pitchHz = MinPitchHz * Math.Exp((pitchQ / 63.0) * logPitchSpan);
-            double gain = gainQ == 0
-                ? 0.0
-                : Math.Pow(10.0, ((gainQ / 31.0) * GainRangeDb - GainRangeDb) / 20.0);
-
-            var lars = new double[order];
-            for (int i = 0; i < order; i++)
+            byte[] transposed;
+            try
             {
-                int bits = larBits[i];
-                int maxVal = (1 << bits) - 1;
-                int q = ReadBits(lpcBytes, ref bitPos, bits);
-                lars[i] = ((double)q / maxVal) * (2.0 * larMaxAbs[i]) - larMaxAbs[i];
+                using var inputMs = new MemoryStream(lpcBytes, 7, lpcBytes.Length - 7);
+                using var ds = new DeflateStream(inputMs, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                ds.CopyTo(outMs);
+                transposed = outMs.ToArray();
+            }
+            catch
+            {
+                return false;
             }
 
-            frames[f] = new LpcFrame(voicingLevel, pitchHz, gain, lars);
+            int expectedLen = (3 + LpcOrderV2) * frameCount;
+            if (transposed.Length < expectedLen)
+                return false;
+
+            int pos = 0;
+            var voicingQ = ReadDeltaChannel(transposed, frameCount, ref pos);
+            var pitchQ = ReadDeltaChannel(transposed, frameCount, ref pos);
+            var gainQ = ReadDeltaChannel(transposed, frameCount, ref pos);
+            var larQ = new byte[LpcOrderV2][];
+            for (int i = 0; i < LpcOrderV2; i++)
+                larQ[i] = ReadDeltaChannel(transposed, frameCount, ref pos);
+
+            for (int f = 0; f < frameCount; f++)
+            {
+                int v = Math.Clamp((int)voicingQ[f], 0, 3);
+                double pitchHz = MinPitchHz * Math.Exp((Math.Clamp((int)pitchQ[f], 0, 63) / 63.0) * logPitchSpan);
+                int gq = Math.Clamp((int)gainQ[f], 0, 31);
+                double gain = gq == 0 ? 0.0 : Math.Pow(10.0, ((gq / 31.0) * GainRangeDb - GainRangeDb) / 20.0);
+
+                var lars = new double[order];
+                for (int i = 0; i < order; i++)
+                {
+                    int maxVal = (1 << larBits[i]) - 1;
+                    int q = Math.Clamp(larQ[i][f], 0, maxVal);
+                    lars[i] = ((double)q / maxVal) * (2.0 * larMaxAbs[i]) - larMaxAbs[i];
+                }
+
+                frames[f] = new LpcFrame(v, pitchHz, gain, lars);
+            }
+        }
+        else
+        {
+            int requiredBytes = 7 + (frameCount * bitsPerFrame + 7) / 8;
+            if (lpcBytes.Length < requiredBytes)
+                return false;
+
+            int bitPos = 7 * 8;
+            for (int f = 0; f < frameCount; f++)
+            {
+                int voicingLevel = version == CodecVersionV2
+                    ? ReadBits(lpcBytes, ref bitPos, 2)
+                    : (ReadBits(lpcBytes, ref bitPos, 1) == 1 ? 3 : 0);
+
+                int pitchQ = ReadBits(lpcBytes, ref bitPos, 6);
+                int gainQ = ReadBits(lpcBytes, ref bitPos, 5);
+
+                double pitchHz = MinPitchHz * Math.Exp((pitchQ / 63.0) * logPitchSpan);
+                double gain = gainQ == 0
+                    ? 0.0
+                    : Math.Pow(10.0, ((gainQ / 31.0) * GainRangeDb - GainRangeDb) / 20.0);
+
+                var lars = new double[order];
+                for (int i = 0; i < order; i++)
+                {
+                    int bits = larBits[i];
+                    int maxVal = (1 << bits) - 1;
+                    int q = ReadBits(lpcBytes, ref bitPos, bits);
+                    lars[i] = ((double)q / maxVal) * (2.0 * larMaxAbs[i]) - larMaxAbs[i];
+                }
+
+                frames[f] = new LpcFrame(voicingLevel, pitchHz, gain, lars);
+            }
         }
 
         // Synthesize 8 kHz audio with Rosenberg glottal pulse + mixed voicing + G.729-style formant post-filter

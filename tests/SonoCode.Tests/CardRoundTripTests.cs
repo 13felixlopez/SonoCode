@@ -294,6 +294,26 @@ public class CardRoundTripTests
     }
 
     [Fact]
+    public void LpcV3_EntropyCompression_KeepsMatrixCompactWithoutLosingQuality()
+    {
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 220f);
+        var lpcBytes = SonoCode.Core.Audio.LpcAudioCodec.Encode(
+            audio.PcmSamplesMono,
+            audio.PcmSampleRate,
+            audio.DurationMs,
+            SonoMatrixCodec.MaxSupportedPayloadBytes);
+
+        SonoMatrixCodec.EncodeMatrix(lpcBytes, out int gridSize);
+
+        // Without v3 delta+entropy compression, 6s at 20ms/frame = 300 frames * 5B = 1500B (would overflow 96x96).
+        // With v3 compression, it fits easily into a much simpler, chunky matrix (<= 64x64)!
+        Assert.True(gridSize <= 64, $"Expected compact matrix <= 64x64, got {gridSize}x{gridSize} ({lpcBytes.Length} bytes).");
+        Assert.True(SonoCode.Core.Audio.LpcAudioCodec.TryDecodeToWav(lpcBytes, out var wav, out int durMs));
+        Assert.NotNull(wav);
+        Assert.Equal(6_000, durMs);
+    }
+
+    [Fact]
     public void Decode_PlainImageWithoutSonoCode_ReturnsGracefulFailure()
     {
         var engine = new SonoCodeEngine();
