@@ -260,6 +260,24 @@ public static class SonoMatrixCodec
                         return true;
                 }
             }
+
+            // 3-corner recovery fallback (like standard QR): if screen glare or skin shadow hides 1 corner,
+            // reconstruct the 4th corner from the 3 visible right-angle finder markers!
+            if (clusters.Count >= 3)
+            {
+                int limit3 = Math.Min(clusters.Count, 8);
+                for (int a = 0; a < limit3; a++)
+                for (int b = a + 1; b < limit3; b++)
+                for (int c = b + 1; c < limit3; c++)
+                {
+                    if (TryReconstructQuadFromThree(clusters[a], clusters[b], clusters[c], width, height,
+                            out var tl, out var tr, out var br, out var bl))
+                    {
+                        if (TryDecodeQuad(luma, integral, width, height, tl, tr, br, bl, darkInk, out payload))
+                            return true;
+                    }
+                }
+            }
         }
 
         error = "No se detectó un código SonoMatrix reconocible. Enfoca los 4 marcadores de esquina con buena nitidez.";
@@ -759,6 +777,54 @@ public static class SonoMatrixCodec
         float avgSide = (s0 + s1 + s2 + s3) * 0.25f;
         score = avgSide * avgSide / (1f + (aspect - 1f) * 2f);
         return true;
+    }
+
+    private static bool TryReconstructQuadFromThree(
+        SKPoint p0, SKPoint p1, SKPoint p2,
+        int width, int height,
+        out SKPoint tl, out SKPoint tr, out SKPoint br, out SKPoint bl)
+    {
+        tl = tr = br = bl = default;
+
+        // Find the vertex with the angle closest to 90 degrees (dot product ~ 0)
+        SKPoint[] pts = [p0, p1, p2];
+        int rightIdx = -1;
+        float bestCos = 0.35f; // Allow up to ~20 deg perspective skew from 90 deg
+
+        for (int i = 0; i < 3; i++)
+        {
+            var o = pts[i];
+            var u = pts[(i + 1) % 3];
+            var v = pts[(i + 2) % 3];
+
+            float ux = u.X - o.X, uy = u.Y - o.Y;
+            float vx = v.X - o.X, vy = v.Y - o.Y;
+            float lenU = MathF.Sqrt(ux * ux + uy * uy);
+            float lenV = MathF.Sqrt(vx * vx + vy * vy);
+            if (lenU < Math.Min(width, height) * 0.12f || lenV < Math.Min(width, height) * 0.12f)
+                continue;
+
+            float sideRatio = Math.Max(lenU, lenV) / Math.Max(1f, Math.Min(lenU, lenV));
+            if (sideRatio > 1.55f)
+                continue;
+
+            float cos = MathF.Abs((ux * vx + uy * vy) / (lenU * lenV));
+            if (cos < bestCos)
+            {
+                bestCos = cos;
+                rightIdx = i;
+            }
+        }
+
+        if (rightIdx < 0)
+            return false;
+
+        var corner = pts[rightIdx];
+        var adj1 = pts[(rightIdx + 1) % 3];
+        var adj2 = pts[(rightIdx + 2) % 3];
+        var fourth = new SKPoint(adj1.X + adj2.X - corner.X, adj1.Y + adj2.Y - corner.Y);
+
+        return TryOrderSquareQuad(corner, adj1, adj2, fourth, width, height, out tl, out tr, out br, out bl, out _);
     }
 
     private static List<SKPoint> ClusterPoints(List<SKPoint> points, float mergeRadius)

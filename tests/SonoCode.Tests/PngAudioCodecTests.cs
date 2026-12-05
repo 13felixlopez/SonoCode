@@ -23,7 +23,7 @@ public class PngAudioCodecTests
         var png = CreateSamplePng();
         var audioBytes = new byte[4096];
         Random.Shared.NextBytes(audioBytes);
-        var payload = new AudioPayload(AudioFormat.M4aAac, 8_250, audioBytes);
+        var payload = new AudioPayload(AudioFormat.M4aAac, 5_250, audioBytes);
 
         var embeddedPng = PngAudioCodec.Embed(png, payload);
 
@@ -36,7 +36,7 @@ public class PngAudioCodecTests
         Assert.Null(error);
         Assert.NotNull(extracted);
         Assert.Equal(AudioFormat.M4aAac, extracted!.Format);
-        Assert.Equal(8_250, extracted.DurationMs);
+        Assert.Equal(5_250, extracted.DurationMs);
         Assert.Equal(audioBytes, extracted.AudioBytes);
     }
 
@@ -54,7 +54,7 @@ public class PngAudioCodecTests
     public void Extract_CorruptedAudioByte_ReturnsNullWithError()
     {
         var png = CreateSamplePng();
-        var payload = new AudioPayload(AudioFormat.Mp3, 7_000, [1, 2, 3, 4, 5, 6, 7, 8]);
+        var payload = new AudioPayload(AudioFormat.Mp3, 4_000, [1, 2, 3, 4, 5, 6, 7, 8]);
         var embeddedPng = PngAudioCodec.Embed(png, payload);
 
         // Flip a byte inside the sNDa payload near the end (before IEND which is 12 bytes)

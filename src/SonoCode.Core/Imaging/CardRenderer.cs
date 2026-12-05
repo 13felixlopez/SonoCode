@@ -111,15 +111,22 @@ public static class CardRenderer
         // Compact Branded Header
         DrawHeader(canvas, title, spectralData.DurationMs, palette, logoPngBytes);
 
-        // Single Unified Scannable SonoMatrix (LPC audio embedded directly in pure-ink 2D code)
-        bool inkOnLight = theme == CardTheme.EditorialPaper;
+        // Single Unified Scannable SonoMatrix on a crisp pure-white high-contrast tile
+        // (guarantees instant, effortless camera lock on PC screens even on dark themes!)
         if (lpcPayload is { Length: > 0 })
         {
-            var rect = new SKRect(290f, 166f, 790f, 666f); // 500x500 centered
-            SonoMatrixCodec.DrawMatrixRegion(canvas, lpcPayload, inkOnLight: inkOnLight, targetRect: rect);
+            var outerTile = new SKRect(262f, 152f, 818f, 680f);
+            using (var tileBg = new SKPaint { Color = SKColors.White, IsAntialias = true })
+            {
+                canvas.DrawRoundRect(outerTile, 26f, 26f, tileBg);
+            }
+
+            var rect = new SKRect(298f, 174f, 782f, 658f); // 484x484 with generous white quiet zone
+            SonoMatrixCodec.DrawMatrixRegion(canvas, lpcPayload, inkOnLight: true, targetRect: rect);
         }
         else
         {
+            bool inkOnLight = theme == CardTheme.EditorialPaper;
             var waveData = TattooWaveCodec.FromSpectralData(spectralData);
             TattooWaveCodec.DrawWaveRegion(
                 canvas,

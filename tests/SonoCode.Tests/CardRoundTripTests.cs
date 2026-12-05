@@ -31,7 +31,7 @@ public class CardRoundTripTests
     public void EncodeAndDecode_FullPng_RecoversOriginalAudioHd(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 8_000);
+        var audio = CreateSyntheticAudio(durationMs: 5_000);
 
         var cardPng = engine.EncodeCard(audio, "Mi Grabación", theme);
         var decoded = engine.DecodeImage(cardPng);
@@ -39,7 +39,7 @@ public class CardRoundTripTests
         Assert.True(decoded.Success);
         Assert.Equal(DecodeMode.OriginalAudioHd, decoded.Mode);
         Assert.Equal(AudioFormat.M4aAac, decoded.AudioFormat);
-        Assert.Equal(8_000, decoded.DurationMs);
+        Assert.Equal(5_000, decoded.DurationMs);
         Assert.Equal(audio.CompressedAudioBytes, decoded.AudioBytes);
     }
 
@@ -51,7 +51,7 @@ public class CardRoundTripTests
     public void Decode_StrippedPng_FallsBackToVisualSynthesisAndRecoversDuration(CardTheme theme)
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 9_000, freqHz: 440f);
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 440f);
 
         var cardPng = engine.EncodeCard(audio, "Test Visual", theme);
         var screenshotPng = PngAudioCodec.StripAudioChunk(cardPng);
@@ -61,7 +61,7 @@ public class CardRoundTripTests
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
         Assert.Equal(AudioFormat.Wav, decoded.AudioFormat);
-        Assert.Equal(9_000, decoded.DurationMs);
+        Assert.Equal(6_000, decoded.DurationMs);
         Assert.NotNull(decoded.AudioBytes);
         Assert.True(decoded.AudioBytes!.Length > 44);
     }
@@ -70,7 +70,7 @@ public class CardRoundTripTests
     public void Decode_SimulatedCameraJpegWithBrightnessShift_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 8_000, freqHz: 880f);
+        var audio = CreateSyntheticAudio(durationMs: 5_000, freqHz: 880f);
         var cardPng = engine.EncodeCard(audio, "Camara Simulada", CardTheme.Midnight);
 
         // Simulate camera photo: scale down proportionally to 720x507, apply slight brightness/contrast shift, encode as JPEG 85%
@@ -97,14 +97,14 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(8_000, decoded.DurationMs);
+        Assert.Equal(5_000, decoded.DurationMs);
     }
 
     [Fact]
     public void Decode_TattooStencilOnSimulatedWarmSkinToneJpeg_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 7_000, freqHz: 523.25f);
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 523.25f);
         var cardPng = engine.EncodeCard(audio, "Tatuaje", CardTheme.TattooStencil);
 
         // Simulate photographed tattoo on warm skin tone (beige tint + slight contrast loss + JPEG)
@@ -130,14 +130,14 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(7_000, decoded.DurationMs);
+        Assert.Equal(6_000, decoded.DurationMs);
     }
 
     [Fact]
     public void Decode_PhotoOfPcScreenWithDarkBezelAndRotation_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 10_000, freqHz: 660f);
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 660f);
         var cardPng = engine.EncodeCard(audio, "Pantalla PC", CardTheme.TattooStencil);
 
         // Simulate a phone photo of a PC monitor: dark desk/bezel around the card,
@@ -161,14 +161,14 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(10_000, decoded.DurationMs);
+        Assert.Equal(6_000, decoded.DurationMs);
     }
 
     [Fact]
     public void Decode_Rotated90DegreesCameraPhoto_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 9_000, freqHz: 440f);
+        var audio = CreateSyntheticAudio(durationMs: 5_000, freqHz: 440f);
         var cardPng = engine.EncodeCard(audio, "Rotado 90", CardTheme.Midnight);
 
         // Simulate a raw 90-degree rotated Android camera frame (portrait)
@@ -190,14 +190,14 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(9_000, decoded.DurationMs);
+        Assert.Equal(5_000, decoded.DurationMs);
     }
 
     [Fact]
     public void Decode_TattooOnSkinWithUnevenShadowAndBlur_RecoversVisualAudio()
     {
         var engine = new SonoCodeEngine();
-        var audio = CreateSyntheticAudio(durationMs: 10_000, freqHz: 523.25f);
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 523.25f);
         var cardPng = engine.EncodeCard(audio, "Tatuaje Brazo", CardTheme.TattooStencil);
 
         // Simulate real arm tattoo: warm skin tone + slight blur (healed ink) + diagonal shadow gradient
@@ -237,7 +237,7 @@ public class CardRoundTripTests
 
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(10_000, decoded.DurationMs);
+        Assert.Equal(6_000, decoded.DurationMs);
     }
 
     [Fact]
@@ -313,12 +313,12 @@ public class CardRoundTripTests
     }
 
     [Fact]
-    public void MelpVqV4_NoisyComplex10SecondVoice_NeverOverflowsAndDecodesCleanly()
+    public void MelpVqV4_NoisyComplex6SecondVoice_NeverOverflowsAndDecodesCleanly()
     {
-        // Stress test: 10 seconds of complex changing speech-like formants + realistic microphone noise
+        // Stress test: 6 seconds of complex changing speech-like formants + realistic microphone noise
         int sampleRate = 16000;
-        int durationMs = 10_000;
-        var pcm = new float[sampleRate * 10];
+        int durationMs = 6_000;
+        var pcm = new float[sampleRate * 6];
         var rng = new Random(99);
         for (int i = 0; i < pcm.Length; i++)
         {
@@ -332,19 +332,45 @@ public class CardRoundTripTests
         }
 
         var fakeM4a = new byte[512];
-        var audio = new ProcessedAudio("Voz Ruidosa 10s", AudioFormat.M4aAac, durationMs, fakeM4a, pcm, sampleRate);
+        var audio = new ProcessedAudio("Voz Ruidosa 6s", AudioFormat.M4aAac, durationMs, fakeM4a, pcm, sampleRate);
         var engine = new SonoCodeEngine();
 
-        // Must NEVER throw capacity overflow
-        var cardPng = engine.EncodeCard(audio, "Voz 10s", CardTheme.TattooStencil);
+        var cardPng = engine.EncodeCard(audio, "Voz 6s", CardTheme.TattooStencil);
         var stripped = PngAudioCodec.StripAudioChunk(cardPng);
 
         var decoded = engine.DecodeImage(stripped);
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
-        Assert.Equal(10_000, decoded.DurationMs);
+        Assert.Equal(6_000, decoded.DurationMs);
         Assert.NotNull(decoded.AudioBytes);
         Assert.True(decoded.AudioBytes!.Length > 44);
+    }
+
+    [Fact]
+    public void Decode_WithOneCornerObscuredByScreenGlare_RecoversViaThreeCornerFallback()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 4_000, freqHz: 330f);
+        var cardPng = engine.EncodeCard(audio, "Reflejo", CardTheme.TattooStencil);
+
+        // Cover the entire bottom-right finder marker with bright white glare (simulating PC monitor reflection)
+        using var cardBmp = SKBitmap.Decode(cardPng);
+        using var surface = SKSurface.Create(new SKImageInfo(cardBmp.Width, cardBmp.Height));
+        var canvas = surface.Canvas;
+        canvas.DrawBitmap(cardBmp, 0, 0);
+        using (var glarePaint = new SKPaint { Color = SKColors.White, IsAntialias = true })
+        {
+            canvas.DrawCircle(770f, 658f, 68f, glarePaint);
+        }
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(4_000, decoded.DurationMs);
     }
 
     [Fact]

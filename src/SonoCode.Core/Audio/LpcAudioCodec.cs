@@ -56,9 +56,11 @@ public static class LpcAudioCodec
         if (pcmMono.Length == 0)
             throw new ArgumentException("PCM vacío.", nameof(pcmMono));
 
-        // 1) Resample to 8 kHz mono and remove DC offset
+        // 1) Resample to 8 kHz mono, remove DC offset, and high-pass filter at 70 Hz
+        //    (removes phone mic handling rumble & wind that corrupt LPC formants and pitch)
         var pcm8k = ResampleTo8kHz(pcmMono, sampleRate);
         RemoveDcOffset(pcm8k);
+        ApplyHighPass70Hz(pcm8k);
 
         var preEmph = new double[pcm8k.Length];
         preEmph[0] = pcm8k[0];
@@ -67,10 +69,10 @@ public static class LpcAudioCodec
 
         double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
 
-        // Start at 28 ms/frame (~35 fps) with K-Means++ Spectral Codebook VQ (v4),
-        // guaranteed to fit inside maxBytes even for noisy 10s real microphone recordings.
-        int frameMs = 28;
-        int codebookK = 28;
+        // Start at 24 ms/frame (~41 fps) with K-Means++ Spectral Codebook VQ (v4),
+        // giving crisp, high-clarity speech inside a simple 32x32..64x64 matrix.
+        int frameMs = 24;
+        int codebookK = 32;
         byte[]? bestPayload = null;
 
         for (int attempt = 0; attempt < 10; attempt++)
@@ -726,7 +728,7 @@ public static class LpcAudioCodec
 
         double pitchPhase = 0.0;
         double deEmphState = 0.0;
-        double prevGlottal = 0.0;
+        double tiltPrev = 0.0;
         double noiseLpState = 0.0;
         var rng = new Random(1337);
 
@@ -736,8 +738,8 @@ public static class LpcAudioCodec
         var aPostDen = new double[order + 1];
 
         const int SubFrameCount = 4;
-        const double GammaNum = 0.58; // Post-filter numerator bandwidth factor
-        const double GammaDen = 0.80; // Post-filter denominator formant enhancement factor
+        const double GammaNum = 0.62; // G.729 formant post-filter numerator
+        const double GammaDen = 0.78; // G.729 formant post-filter denominator
 
         for (int f = 0; f < frameCount; f++)
         {
@@ -755,6 +757,11 @@ public static class LpcAudioCodec
                     interpLars[i] = prevLars[i] + (cur.Lars[i] - prevLars[i]) * t;
 
                 LarsToLpcCoefficients(interpLars, a);
+
+                // First reflection coefficient k1 controls G.729 spectral tilt compensation
+                double e0 = Math.Exp(interpLars[0]);
+                double k1 = Math.Clamp((e0 - 1.0) / (e0 + 1.0), -0.95, 0.95);
+                double tiltMu = Math.Clamp(0.38 * k1, -0.35, 0.35);
 
                 // Compute perceptual post-filter coefficients: A(z/GammaNum) / A(z/GammaDen)
                 double gN = GammaNum, gD = GammaDen;
@@ -774,45 +781,45 @@ public static class LpcAudioCodec
                     ? prevPitch + (cur.PitchHz - prevPitch) * t
                     : cur.PitchHz;
 
-                // Subtle micro-jitter (0.4%) breaks up mechanical periodicity without affecting pitch
-                double jitter = 1.0 + (rng.NextDouble() * 2.0 - 1.0) * 0.004;
+                // Subtle micro-jitter (0.35%) breaks up mechanical periodicity without affecting pitch
+                double jitter = 1.0 + (rng.NextDouble() * 2.0 - 1.0) * 0.0035;
                 double periodSamples = (TargetSampleRate / Math.Clamp(pitchHz, MinPitchHz, MaxPitchHz)) * jitter;
+                double dPhase = 2.0 * Math.PI / periodSamples;
+
+                // Multi-Band Excitation (MBE) harmonic count up to 3,600 Hz with Schroeder phase dispersion
+                // (eliminates metallic robot buzz AND keeps exact RMS = 1.0 across all pitches!)
+                int maxHarmonic = Math.Clamp((int)(3600.0 / Math.Clamp(pitchHz, MinPitchHz, MaxPitchHz)), 4, 28);
+                double harmNorm = Math.Sqrt(2.0 / maxHarmonic);
 
                 for (int n = subStart; n < subEnd && n < totalSamples8k; n++)
                 {
-                    // 1) Smooth Rosenberg glottal pulse derivative (warm, human vocal fold excitation)
-                    pitchPhase += 1.0;
-                    if (pitchPhase >= periodSamples)
-                        pitchPhase -= periodSamples;
+                    pitchPhase += dPhase;
+                    if (pitchPhase >= 2.0 * Math.PI)
+                        pitchPhase -= 2.0 * Math.PI;
 
-                    double u = pitchPhase / periodSamples; // 0..1 within pitch period
-                    double glottalFlow;
-                    if (u < 0.40)
+                    // 1) RMS-normalized Schroeder-phase multi-harmonic excitation (crystal clear, non-robotic)
+                    double voicedExc = 0.0;
+                    if (voicing > 0.01)
                     {
-                        // Smooth opening phase
-                        glottalFlow = 0.5 * (1.0 - Math.Cos(Math.PI * u / 0.40));
-                    }
-                    else if (u < 0.56)
-                    {
-                        // Smooth closing phase
-                        glottalFlow = Math.Cos(Math.PI * 0.5 * (u - 0.40) / 0.16);
-                    }
-                    else
-                    {
-                        glottalFlow = 0.0;
+                        double sumH = 0.0;
+                        for (int h = 1; h <= maxHarmonic; h++)
+                        {
+                            // Schroeder quadratic phase disperses peak energy smoothly across the period
+                            double schroederPhase = Math.PI * h * h / maxHarmonic;
+                            sumH += Math.Cos(h * pitchPhase + schroederPhase);
+                        }
+                        voicedExc = sumH * harmNorm;
                     }
 
-                    // Derivative of glottal flow = natural vocal tract excitation
-                    double voicedExc = (glottalFlow - prevGlottal) * Math.Sqrt(periodSamples) * 1.45;
-                    prevGlottal = glottalFlow;
+                    // 2) RMS-normalized unvoiced / consonant noise excitation (uniform[-1,1] has RMS = 1/sqrt(3))
+                    double white = (rng.NextDouble() * 2.0 - 1.0) * 1.73205;
+                    noiseLpState = 0.30 * white + 0.70 * noiseLpState;
+                    double unvoicedExc = (white - 0.25 * noiseLpState);
 
-                    // 2) Unvoiced / breathiness noise excitation (gently shaped)
-                    double white = rng.NextDouble() * 2.0 - 1.0;
-                    noiseLpState = 0.35 * white + 0.65 * noiseLpState;
-                    double unvoicedExc = (white - 0.35 * noiseLpState) * 1.15;
-
-                    // 3) Mixed excitation according to graduated voicing level
-                    double exc = voicedExc * voicing + unvoicedExc * (1.0 - voicing * 0.88);
+                    // 3) Power-preserving mixed excitation (sqrt blending keeps constant energy!)
+                    double vWeight = Math.Sqrt(voicing);
+                    double uWeight = Math.Sqrt(Math.Max(0.0, 1.0 - voicing * 0.90));
+                    double exc = voicedExc * vWeight + unvoicedExc * uWeight;
 
                     // 4) All-pole LPC synthesis filter
                     double y = exc * gain;
@@ -824,7 +831,7 @@ public static class LpcAudioCodec
                         lpcMem[i] = lpcMem[i - 1];
                     lpcMem[0] = y;
 
-                    // 5) G.729-style perceptual formant post-filter (reduces buzzy inter-formant noise)
+                    // 5) G.729 perceptual formant post-filter + spectral tilt compensation (keeps voice bright & clear)
                     double postNum = y;
                     for (int i = 0; i < order; i++)
                         postNum += aPostNum[i + 1] * postNumMem[i];
@@ -840,8 +847,12 @@ public static class LpcAudioCodec
                         postDenMem[i] = postDenMem[i - 1];
                     postDenMem[0] = postOut;
 
+                    // Tilt compensation restores crisp highs attenuated by the formant post-filter
+                    double tilted = postOut - tiltMu * tiltPrev;
+                    tiltPrev = postOut;
+
                     // 6) De-emphasis filter
-                    deEmphState = postOut + PreEmphasis * deEmphState;
+                    deEmphState = tilted + PreEmphasis * deEmphState;
                     synth8k[n] = deEmphState;
                 }
             }
@@ -1003,6 +1014,22 @@ public static class LpcAudioCodec
         for (int i = 0; i < samples.Length; i++) mean += samples[i];
         mean /= Math.Max(1, samples.Length);
         for (int i = 0; i < samples.Length; i++) samples[i] -= mean;
+    }
+
+    private static void ApplyHighPass70Hz(double[] samples)
+    {
+        // 1st-order high-pass filter at ~70 Hz (alpha = 0.9465 at 8 kHz)
+        const double alpha = 0.9465;
+        double prevX = 0.0;
+        double prevY = 0.0;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            double x = samples[i];
+            double y = alpha * (prevY + x - prevX);
+            prevX = x;
+            prevY = y;
+            samples[i] = y;
+        }
     }
 
     private static double[] ResampleTo8kHz(float[] pcm, int sampleRate)

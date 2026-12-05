@@ -19,7 +19,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     private byte[]? _currentCardPng;
     private byte[]? _cachedLogoBytes;
 
-    // Pending file for trimming (> 10s)
+    // Pending file for trimming (> 6s)
     private string? _pendingTrimFilePath;
     private string? _pendingTrimFileName;
 
@@ -29,21 +29,21 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasCard;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isRecording;
-    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 00:10";
+    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 00:06";
     [ObservableProperty] private double _recordingProgress;
 
-    // Trim state (> 10s audio)
+    // Trim state (> 6s audio)
     [ObservableProperty] private bool _isTrimming;
     [ObservableProperty] private double _trimTotalSeconds = 30;
     [ObservableProperty] private double _trimMaxStartSeconds = 28;
     [ObservableProperty] private double _trimStartSeconds;
-    [ObservableProperty] private double _trimMaxDurationSeconds = 10;
-    [ObservableProperty] private double _trimDurationSeconds = 10;
+    [ObservableProperty] private double _trimMaxDurationSeconds = 6;
+    [ObservableProperty] private double _trimDurationSeconds = 6;
     [ObservableProperty] private string _trimSummaryLabel = string.Empty;
     [ObservableProperty] private string _trimStartLabel = "00:00";
-    [ObservableProperty] private string _trimDurationLabel = "10 s";
+    [ObservableProperty] private string _trimDurationLabel = "6 s";
 
-    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 10 segundos para generar tu código tatuable y escaneable.";
+    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 6 segundos para máxima claridad en un código simple y tatuable.";
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _durationLabel = "00:00";
@@ -95,7 +95,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 var clamped = elapsed.TotalMilliseconds > SonoCodeConstants.MaxDurationMs
                     ? TimeSpan.FromMilliseconds(SonoCodeConstants.MaxDurationMs)
                     : elapsed;
-                RecordingElapsedLabel = $"{FormatTime(clamped)} / 00:10";
+                RecordingElapsedLabel = $"{FormatTime(clamped)} / 00:06";
                 RecordingProgress = Math.Clamp(clamped.TotalMilliseconds / SonoCodeConstants.MaxDurationMs, 0, 1);
             });
 
@@ -155,7 +155,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
             var result = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = "Selecciona un audio (si dura más de 10 s podrás recortarlo)",
+                PickerTitle = "Selecciona un audio (si dura más de 6 s podrás recortarlo)",
                 FileTypes = audioFileType
             });
 
@@ -201,7 +201,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 await _audioPlayer.LoadFileAsync(tempInput);
                 HasCard = false;
                 IsTrimming = true;
-                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 10 s quieres usar.";
+                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 6 s quieres usar.";
                 return;
             }
 
@@ -309,12 +309,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             IsTrimming = false;
             CleanupPendingTrimFile();
             IsError = false;
-            RecordingElapsedLabel = "00:00 / 00:10";
+            RecordingElapsedLabel = "00:00 / 00:06";
             RecordingProgress = 0;
 
             await _audioRecorder.StartRecordingAsync();
             IsRecording = true;
-            StatusMessage = "Grabando audio (máximo 10 segundos)...";
+            StatusMessage = "Grabando audio (máximo 6 segundos)...";
         }
         catch (Exception ex)
         {
@@ -356,7 +356,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _audioRecorder.CancelRecording();
         IsRecording = false;
         RecordingProgress = 0;
-        RecordingElapsedLabel = "00:00 / 00:10";
+        RecordingElapsedLabel = "00:00 / 00:06";
         IsError = false;
         StatusMessage = "Grabación cancelada.";
     }
