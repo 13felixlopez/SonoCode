@@ -1,3 +1,4 @@
+using BarcodeScanning;
 using SkiaSharp.Views.Maui.Controls.Hosting;
 using SonoCode.Core;
 using SonoCode.Core.Interfaces;
@@ -14,7 +15,8 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiApp<App>()
-            .UseSkiaSharp();
+            .UseSkiaSharp()
+            .UseBarcodeScanning();
 
         // Core engine
         builder.Services.AddSingleton<SonoCodeEngine>();
@@ -25,6 +27,7 @@ public static class MauiProgram
         builder.Services.AddTransient<IAudioPlayer, AndroidAudioPlayer>();
         builder.Services.AddTransient<IAudioRecorder, AndroidAudioRecorder>();
         builder.Services.AddSingleton<IUserNotifier, AndroidUserNotifier>();
+        builder.Services.AddSingleton<INeuralAudioEnhancer, OnnxAudioEnhancer>();
 
         // ViewModels & Pages
         builder.Services.AddTransient<CreateViewModel>();

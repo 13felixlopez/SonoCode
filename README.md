@@ -42,15 +42,14 @@ SonoCode.sln
 
 ### Cómo funciona la compresión y lectura óptica
 
-1. **Codec `MBE-LPC v4` (`LpcAudioCodec.cs`):**
-   - Comprime el audio a ultra-bajo bitrate usando **LPC de orden 10** (5 formantes vocales en *Log Area Ratios*), **Cuantización Vectorial Adaptativa por K-Means++**, filtro paso-altos 70 Hz anti-ruido de micrófono, excitación **Multi-Band Excitation (MBE) con fase cuadrática de Schroeder** (normalizada en RMS = 1.0) y post-filtro perceptual de formantes **G.729 con compensación de inclinación espectral**.
-   - Aplica **transposición de canales + codificación diferencial temporal (delta) + compresión de entropía Deflate**, manteniendo el código 2D ultra-limpio (`32×32` a `64×64`) con máxima claridad vocal.
-2. **Corrección de errores `Reed-Solomon GF(256)` (`ReedSolomonCodec.cs`):**
-   - Bloques intercalados con 20 bytes de paridad por bloque (corrige hasta 10 bytes dañados por bloque ante reflejos, sombras o imperfecciones de la piel).
-3. **Código 2D `SonoMatrix` (`SonoMatrixCodec.cs`):**
-   - 100% binario (tinta sólida pura, sin tonos de gris) con grilla ultra-limpia y adaptativa (`32×32`, `40×40`, `48×48`, `56×56` o `64×64`).
-   - Módulos en **puntos y cápsulas redondeadas** (más limpios para tatuar) y 4 marcadores QR `1:1:3:1:1`.
-   - Escáner con corrección **EXIF**, **binarización adaptativa local (imagen integral)** para cualquier tono de piel, **homografía proyectiva 3×3 exacta (DLT)** y muestreo ponderado de 5 puntos.
+1. **Codec `Opus` (`Concentus` / `OpusAudioCodec.cs`) + `Base45` (RFC 9285):**
+   - Comprime hasta 6 segundos de voz/audio usando **Opus SILK/VoIP** (el mismo estándar de WhatsApp y Discord, con VBR y DTX) a **2.6–5.2 kbps** para voz prácticamente idéntica a la original, sin efecto robot.
+   - Codifica el flujo binario en **Base45 Alphanumeric Mode (`SC1:...`)**, logrando máxima densidad dentro de un **QR estándar ISO** (`QRCoder`) con módulos en **cápsulas y puntos redondeados** aptos para tatuaje.
+2. **Escáner en Vivo con Google ML Kit (`BarcodeScanning.Native.Maui`) + `ZXing.Net`:**
+   - Al tocar **Usar cámara**, se abre un visor en vivo que detecta y reproduce el QR en **~50 ms** desde pantallas de PC, papel o piel, sin necesidad de tomar foto manual.
+   - `Subir PNG` soporta tanto el chunk `sNDa` (audio original HD) como la decodificación visual de capturas/fotos (`ZXing.Net`) y compatibilidad hacia atrás con `SonoMatrix` (`MBE-LPC v4`).
+3. **Mejora de claridad on-device con `Microsoft.ML.OnnxRuntime` (`OnnxAudioEnhancer.cs`):**
+   - Pipeline local (cero subidas a servidores): si hay un modelo ONNX local en `models/voice_enhance.onnx`, ejecuta inferencia neuronal en el dispositivo; y siempre aplica un post-procesador vocal de estudio (presencia + compresión suave) 100% offline.
 
 ---
 

@@ -23,15 +23,39 @@ public sealed class SonoCodeEngine
         }
 
         var spectralData = WaveformAnalyzer.Analyze(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
-        var lpcPayload = LpcAudioCodec.Encode(
+        var opusPayload = OpusAudioCodec.Encode(
             audio.PcmSamplesMono,
             audio.PcmSampleRate,
             audio.DurationMs,
-            SonoMatrixCodec.MaxSupportedPayloadBytes);
-        var cardPng = CardRenderer.RenderCardPng(spectralData, title, theme, logoPngBytes, lpcPayload);
+            OpusAudioCodec.MaxQrBinaryBytes);
+        var cardPng = CardRenderer.RenderCardPng(spectralData, title, theme, logoPngBytes, lpcPayload: null, opusPayload: opusPayload);
         var payload = new AudioPayload(audio.Format, audio.DurationMs, audio.CompressedAudioBytes);
 
         return PngAudioCodec.Embed(cardPng, payload);
+    }
+
+    /// <summary>
+    /// Fast-path decoder for live camera QR scanning (Google ML Kit): decodes "SC1:..." Opus Base45 QR text in ~5 ms.
+    /// </summary>
+    public DecodeResult DecodeQrText(string qrText)
+    {
+        if (QrOpusCodec.TryDecodeQrText(qrText, out var opusWav, out var opusDurationMs) && opusWav is not null)
+        {
+            return new DecodeResult(
+                Success: true,
+                Mode: DecodeMode.VisualSpectralSynthesis,
+                AudioFormat: AudioFormat.Wav,
+                DurationMs: opusDurationMs,
+                AudioBytes: opusWav);
+        }
+
+        return new DecodeResult(
+            false,
+            DecodeMode.None,
+            AudioFormat.Unknown,
+            0,
+            null,
+            "Este código QR no contiene un audio SonoCode válido.");
     }
 
     public DecodeResult DecodeImage(byte[] imageBytes)
@@ -59,7 +83,18 @@ public sealed class SonoCodeEngine
             return new DecodeResult(false, DecodeMode.None, AudioFormat.Unknown, 0, null, "No se pudo leer el archivo de imagen.");
         }
 
-        // 2a) Primary: SonoMatrix 2D optical code with embedded LPC voice/audio + Reed-Solomon
+        // 2a) Primary: Standard ISO QR carrying high-clarity Opus audio (Base45)
+        if (QrOpusCodec.TryDecodeBitmap(bitmap, out var opusWav, out var opusDurationMs) && opusWav is not null)
+        {
+            return new DecodeResult(
+                Success: true,
+                Mode: DecodeMode.VisualSpectralSynthesis,
+                AudioFormat: AudioFormat.Wav,
+                DurationMs: opusDurationMs,
+                AudioBytes: opusWav);
+        }
+
+        // 2b) Backward compatibility: SonoMatrix 2D optical code with embedded LPC voice/audio + Reed-Solomon
         if (SonoMatrixCodec.TryDecode(bitmap, out var lpcBytes, out var matrixError) && lpcBytes is not null)
         {
             if (LpcAudioCodec.TryDecodeToWav(lpcBytes, out var lpcWav, out var lpcDurationMs) && lpcWav is not null)

@@ -10,11 +10,13 @@ public partial class ScanViewModel : ObservableObject, IDisposable
 {
     private readonly SonoCodeEngine _engine;
     private readonly IAudioPlayer _audioPlayer;
+    private readonly INeuralAudioEnhancer _audioEnhancer;
 
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isLiveScanning;
     [ObservableProperty] private bool _hasResult;
     [ObservableProperty] private bool _isError;
-    [ObservableProperty] private string _statusMessage = "Sube una Tarjeta SonoCode PNG o escanéala con la cámara para reproducirla offline.";
+    [ObservableProperty] private string _statusMessage = "Apunta la cámara al QR SonoCode para escucharlo al instante o sube un PNG.";
     [ObservableProperty] private ImageSource? _scannedImage;
     [ObservableProperty] private string _modeBadgeText = string.Empty;
     [ObservableProperty] private Color _modeBadgeColor = Color.FromArgb("#22D3EE");
@@ -23,10 +25,13 @@ public partial class ScanViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _durationLabel = "00:00";
     [ObservableProperty] private double _playbackProgress;
 
-    public ScanViewModel(SonoCodeEngine engine, IAudioPlayer audioPlayer)
+    public bool ShowEmptyState => !HasResult && !IsLiveScanning;
+
+    public ScanViewModel(SonoCodeEngine engine, IAudioPlayer audioPlayer, INeuralAudioEnhancer audioEnhancer)
     {
         _engine = engine;
         _audioPlayer = audioPlayer;
+        _audioEnhancer = audioEnhancer;
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
             MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
@@ -39,6 +44,9 @@ public partial class ScanViewModel : ObservableObject, IDisposable
                 PlaybackProgress = dur > 0 ? Math.Clamp(pos.TotalMilliseconds / dur, 0, 1) : 0;
             });
     }
+
+    partial void OnHasResultChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
+    partial void OnIsLiveScanningChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
 
     [RelayCommand]
     private async Task PickImageAsync()
@@ -78,6 +86,13 @@ public partial class ScanViewModel : ObservableObject, IDisposable
     {
         if (IsBusy) return;
 
+        if (IsLiveScanning)
+        {
+            IsLiveScanning = false;
+            StatusMessage = "Escáner detenido.";
+            return;
+        }
+
         try
         {
             var camStatus = await Permissions.CheckStatusAsync<Permissions.Camera>();
@@ -87,35 +102,89 @@ public partial class ScanViewModel : ObservableObject, IDisposable
                 if (camStatus != PermissionStatus.Granted)
                 {
                     IsError = true;
-                    StatusMessage = "Se necesita permiso de cámara para escanear tarjetas. También puedes usar 'Subir Imagen'.";
+                    StatusMessage = "Se necesita permiso de cámara para escanear en vivo. También puedes usar 'Subir PNG'.";
                     return;
                 }
             }
 
-            if (!MediaPicker.Default.IsCaptureSupported)
+            _audioPlayer.Stop();
+            IsError = false;
+            HasResult = false;
+            ScannedImage = null;
+            IsLiveScanning = true;
+            StatusMessage = "Apunta al código QR SonoCode (lectura instantánea en vivo)...";
+        }
+        catch (Exception ex)
+        {
+            IsLiveScanning = false;
+            IsError = true;
+            StatusMessage = $"Error al iniciar la cámara: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void StopLiveScan()
+    {
+        IsLiveScanning = false;
+    }
+
+    public async Task HandleLiveQrDetectedAsync(string qrText)
+    {
+        if (IsBusy || !IsLiveScanning || string.IsNullOrWhiteSpace(qrText))
+            return;
+
+        // Ignore non-SonoCode QR codes without closing the live viewfinder
+        if (!qrText.TrimStart().StartsWith("SC1:", StringComparison.Ordinal))
+            return;
+
+        IsLiveScanning = false;
+        await DecodeQrTextAndLoadAsync(qrText);
+    }
+
+    private async Task DecodeQrTextAndLoadAsync(string qrText)
+    {
+        try
+        {
+            IsBusy = true;
+            IsError = false;
+            HasResult = false;
+            _audioPlayer.Stop();
+            StatusMessage = "QR detectado. Decodificando audio Opus HD...";
+
+            var decodeResult = await Task.Run(() => _engine.DecodeQrText(qrText));
+            if (!decodeResult.Success || decodeResult.AudioBytes is null)
             {
                 IsError = true;
-                StatusMessage = "Este dispositivo no admite captura con cámara.";
+                StatusMessage = decodeResult.ErrorMessage ?? "No se pudo decodificar el audio del QR.";
                 return;
             }
 
-            var photo = await MediaPicker.Default.CapturePhotoAsync(new MediaPickerOptions
-            {
-                Title = "Encuadra los 4 marcadores de la tarjeta SonoCode"
-            });
+            var enhancedBytes = await _audioEnhancer.EnhanceWavAsync(decodeResult.AudioBytes);
+            await _audioPlayer.LoadAsync(enhancedBytes, decodeResult.AudioFormat);
 
-            if (photo is null)
-                return;
+            HasResult = true;
+            DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero
+                ? _audioPlayer.Duration
+                : TimeSpan.FromMilliseconds(decodeResult.DurationMs));
+            PositionLabel = "00:00";
+            PlaybackProgress = 0;
 
-            await using var stream = await photo.OpenReadAsync();
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms);
-            await DecodeAndLoadAsync(ms.ToArray());
+            ModeBadgeText = _audioEnhancer.IsNeuralModelReady
+                ? "QR OPUS + IA NEURAL (OFFLINE)"
+                : "QR OPUS HD (100% OFFLINE)";
+            ModeBadgeColor = Color.FromArgb("#10B981");
+            StatusMessage = "Audio Opus decodificado al instante desde la cámara 100% offline.";
+
+            _audioPlayer.Play();
         }
         catch (Exception ex)
         {
             IsError = true;
-            StatusMessage = $"Error al escanear con cámara: {ex.Message}";
+            StatusMessage = $"No se pudo reproducir el audio: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
@@ -159,7 +228,11 @@ public partial class ScanViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            await _audioPlayer.LoadAsync(decodeResult.AudioBytes, decodeResult.AudioFormat);
+            var audioBytes = decodeResult.Mode == DecodeMode.VisualSpectralSynthesis
+                ? await _audioEnhancer.EnhanceWavAsync(decodeResult.AudioBytes)
+                : decodeResult.AudioBytes;
+
+            await _audioPlayer.LoadAsync(audioBytes, decodeResult.AudioFormat);
 
             HasResult = true;
             DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero

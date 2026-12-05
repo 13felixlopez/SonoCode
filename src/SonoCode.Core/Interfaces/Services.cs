@@ -53,3 +53,9 @@ public interface IUserNotifier
 {
     void ShowNotification(string message);
 }
+
+public interface INeuralAudioEnhancer : IDisposable
+{
+    bool IsNeuralModelReady { get; }
+    Task<byte[]> EnhanceWavAsync(byte[] wavBytes, CancellationToken cancellationToken = default);
+}
