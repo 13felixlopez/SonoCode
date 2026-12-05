@@ -23,7 +23,12 @@ public sealed class SonoCodeEngine
         }
 
         var spectralData = WaveformAnalyzer.Analyze(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
-        var cardPng = CardRenderer.RenderCardPng(spectralData, title, theme, logoPngBytes);
+        var lpcPayload = LpcAudioCodec.Encode(
+            audio.PcmSamplesMono,
+            audio.PcmSampleRate,
+            audio.DurationMs,
+            SonoMatrixCodec.MaxSupportedPayloadBytes);
+        var cardPng = CardRenderer.RenderCardPng(spectralData, title, theme, logoPngBytes, lpcPayload);
         var payload = new AudioPayload(audio.Format, audio.DurationMs, audio.CompressedAudioBytes);
 
         return PngAudioCodec.Embed(cardPng, payload);
@@ -46,30 +51,58 @@ public sealed class SonoCodeEngine
                 AudioBytes: embedded.AudioBytes);
         }
 
-        // 2) Fallback: Decode visual spectral band (screenshot / camera photo)
-        using var bitmap = SKBitmap.Decode(imageBytes);
+        // 2) Fallback: Decode visual code (camera photo of tattoo/screen/paper or screenshot)
+        // Apply EXIF orientation + anti-moiré downscaling first
+        using var bitmap = ImagePreprocessor.DecodeOrientedAndScaled(imageBytes);
         if (bitmap is null)
         {
             return new DecodeResult(false, DecodeMode.None, AudioFormat.Unknown, 0, null, "No se pudo leer el archivo de imagen.");
         }
 
-        if (!SpectralBandCodec.TryDecode(bitmap, out var spectralData, out var error) || spectralData is null)
+        // 2a) Primary: SonoMatrix 2D optical code with embedded LPC voice/audio + Reed-Solomon
+        if (SonoMatrixCodec.TryDecode(bitmap, out var lpcBytes, out var matrixError) && lpcBytes is not null)
         {
-            return new DecodeResult(
-                false,
-                DecodeMode.None,
-                AudioFormat.Unknown,
-                0,
-                null,
-                error ?? "No se detectó una tarjeta SonoCode reconocible.");
+            if (LpcAudioCodec.TryDecodeToWav(lpcBytes, out var lpcWav, out var lpcDurationMs) && lpcWav is not null)
+            {
+                return new DecodeResult(
+                    Success: true,
+                    Mode: DecodeMode.VisualSpectralSynthesis,
+                    AudioFormat: AudioFormat.Wav,
+                    DurationMs: lpcDurationMs,
+                    AudioBytes: lpcWav);
+            }
         }
 
-        var wavBytes = SoundSynthesizer.SynthesizeWav(spectralData);
+        // 2b) Backward compatibility: WaveCode V2 soundwave
+        if (TattooWaveCodec.TryDecode(bitmap, out var waveData, out _) && waveData is not null)
+        {
+            var wavBytes = SoundSynthesizer.SynthesizeWaveCodeWav(waveData);
+            return new DecodeResult(
+                Success: true,
+                Mode: DecodeMode.VisualSpectralSynthesis,
+                AudioFormat: AudioFormat.Wav,
+                DurationMs: waveData.DurationMs,
+                AudioBytes: wavBytes);
+        }
+
+        // 2c) Backward compatibility: Legacy V1 spectral band grid
+        if (SpectralBandCodec.TryDecode(bitmap, out var spectralData, out _) && spectralData is not null)
+        {
+            var wavBytes = SoundSynthesizer.SynthesizeWav(spectralData);
+            return new DecodeResult(
+                Success: true,
+                Mode: DecodeMode.VisualSpectralSynthesis,
+                AudioFormat: AudioFormat.Wav,
+                DurationMs: spectralData.DurationMs,
+                AudioBytes: wavBytes);
+        }
+
         return new DecodeResult(
-            Success: true,
-            Mode: DecodeMode.VisualSpectralSynthesis,
-            AudioFormat: AudioFormat.Wav,
-            DurationMs: spectralData.DurationMs,
-            AudioBytes: wavBytes);
+            false,
+            DecodeMode.None,
+            AudioFormat.Unknown,
+            0,
+            null,
+            matrixError ?? "No se detectó un código SonoCode reconocible en esta imagen.");
     }
 }

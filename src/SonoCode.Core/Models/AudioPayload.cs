@@ -21,6 +21,14 @@ public sealed record SpectralData(
     public int DurationSeconds => Math.Clamp((int)Math.Round(DurationMs / 1000.0), 1, SonoCodeConstants.MaxDurationSeconds);
 }
 
+public sealed record WaveCodeData(
+    int DurationMs,
+    float[] PitchTrack,   // [WaveBarCount], 0..1 mapped logarithmically to 110..2200 Hz
+    float[] EnergyTrack)  // [WaveBarCount], 0..1 loudness envelope
+{
+    public int DurationSeconds => Math.Clamp((int)Math.Round(DurationMs / 1000.0), 1, SonoCodeConstants.MaxDurationSeconds);
+}
+
 public enum DecodeMode
 {
     None = 0,

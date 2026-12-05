@@ -134,6 +134,166 @@ public class CardRoundTripTests
     }
 
     [Fact]
+    public void Decode_PhotoOfPcScreenWithDarkBezelAndRotation_RecoversVisualAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 14_000, freqHz: 660f);
+        var cardPng = engine.EncodeCard(audio, "Pantalla PC", CardTheme.TattooStencil);
+
+        // Simulate a phone photo of a PC monitor: dark desk/bezel around the card,
+        // card occupies ~60% of frame, slight tilt (5 degrees), JPEG 82%
+        using var cardBmp = SKBitmap.Decode(cardPng);
+        using var surface = SKSurface.Create(new SKImageInfo(1200, 900));
+        var canvas = surface.Canvas;
+        canvas.Clear(new SKColor(22, 24, 28)); // Dark monitor bezel / room
+
+        canvas.Save();
+        canvas.Translate(600, 450);
+        canvas.RotateDegrees(5f);
+        var dstRect = new SKRect(-360, -253, 360, 253);
+        canvas.DrawBitmap(cardBmp, dstRect);
+        canvas.Restore();
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 82);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(14_000, decoded.DurationMs);
+    }
+
+    [Fact]
+    public void Decode_Rotated90DegreesCameraPhoto_RecoversVisualAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 9_000, freqHz: 440f);
+        var cardPng = engine.EncodeCard(audio, "Rotado 90", CardTheme.Midnight);
+
+        // Simulate a raw 90-degree rotated Android camera frame (portrait)
+        using var cardBmp = SKBitmap.Decode(cardPng);
+        using var surface = SKSurface.Create(new SKImageInfo(900, 1200));
+        var canvas = surface.Canvas;
+        canvas.Clear(new SKColor(18, 18, 22));
+
+        canvas.Save();
+        canvas.Translate(450, 600);
+        canvas.RotateDegrees(90f);
+        canvas.DrawBitmap(cardBmp, new SKRect(-380, -267, 380, 267));
+        canvas.Restore();
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(9_000, decoded.DurationMs);
+    }
+
+    [Fact]
+    public void Decode_TattooOnSkinWithUnevenShadowAndBlur_RecoversVisualAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 18_000, freqHz: 523.25f);
+        var cardPng = engine.EncodeCard(audio, "Tatuaje Brazo", CardTheme.TattooStencil);
+
+        // Simulate real arm tattoo: warm skin tone + slight blur (healed ink) + diagonal shadow gradient
+        using var cardBmp = SKBitmap.Decode(cardPng);
+        using var surface = SKSurface.Create(new SKImageInfo(1000, 750));
+        var canvas = surface.Canvas;
+        canvas.Clear(new SKColor(198, 158, 130)); // Skin background
+
+        using (var paint = new SKPaint())
+        {
+            paint.ImageFilter = SKImageFilter.CreateBlur(0.8f, 0.8f);
+            paint.ColorFilter = SKColorFilter.CreateColorMatrix(
+            [
+                0.78f, 0, 0, 0, 22f / 255f,
+                0, 0.65f, 0, 0, 18f / 255f,
+                0, 0, 0.54f, 0, 14f / 255f,
+                0, 0, 0, 1, 0
+            ]);
+            canvas.DrawBitmap(cardBmp, new SKRect(100, 95, 900, 655), paint);
+        }
+
+        // Overlay uneven lighting / shadow across the arm
+        using (var shadowPaint = new SKPaint())
+        {
+            shadowPaint.Shader = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0),
+                new SKPoint(1000, 750),
+                [new SKColor(0, 0, 0, 0), new SKColor(0, 0, 0, 90)],
+                SKShaderTileMode.Clamp);
+            canvas.DrawRect(0, 0, 1000, 750, shadowPaint);
+        }
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 80);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(18_000, decoded.DurationMs);
+    }
+
+    [Fact]
+    public void ReedSolomon_CorrectsMultipleCorruptedBytesInBlock()
+    {
+        var original = new byte[120];
+        new Random(42).NextBytes(original);
+
+        var encoded = ReedSolomonCodec.EncodeInterleaved(original, maxDataPerBlock: 120, eccPerBlock: 36);
+        var corrupted = (byte[])encoded.Clone();
+
+        // Corrupt 14 random bytes (up to 18 correctable with 36 ECC bytes)
+        for (int i = 0; i < 14; i++)
+            corrupted[i * 10 + 3] ^= 0xA5;
+
+        bool ok = ReedSolomonCodec.TryDecodeInterleaved(corrupted, original.Length, out var recovered, maxDataPerBlock: 120, eccPerBlock: 36);
+        Assert.True(ok);
+        Assert.Equal(original, recovered);
+    }
+
+    [Fact]
+    public void Decode_TattooOnDarkSkinToneWithShadow_RecoversLpcAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 6_000, freqHz: 330f);
+        var cardPng = engine.EncodeCard(audio, "Piel Oscura", CardTheme.TattooStencil);
+
+        // Simulate dark brown skin tone with lower absolute contrast + JPEG
+        using var cardBmp = SKBitmap.Decode(cardPng);
+        using var surface = SKSurface.Create(new SKImageInfo(1000, 750));
+        var canvas = surface.Canvas;
+        canvas.Clear(new SKColor(102, 70, 50));
+
+        using (var paint = new SKPaint())
+        {
+            paint.ColorFilter = SKColorFilter.CreateColorMatrix(
+            [
+                0.42f, 0, 0, 0, 12f / 255f,
+                0, 0.29f, 0, 0, 8f / 255f,
+                0, 0, 0.21f, 0, 6f / 255f,
+                0, 0, 0, 1, 0
+            ]);
+            canvas.DrawBitmap(cardBmp, new SKRect(100, 95, 900, 655), paint);
+        }
+
+        using var img = surface.Snapshot();
+        using var jpeg = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+
+        var decoded = engine.DecodeImage(jpeg.ToArray());
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(6_000, decoded.DurationMs);
+    }
+
+    [Fact]
     public void Decode_PlainImageWithoutSonoCode_ReturnsGracefulFailure()
     {
         var engine = new SonoCodeEngine();

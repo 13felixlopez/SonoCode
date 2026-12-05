@@ -9,7 +9,8 @@ public static class CardRenderer
         SpectralData spectralData,
         string title,
         CardTheme theme = CardTheme.TattooStencil,
-        byte[]? logoPngBytes = null)
+        byte[]? logoPngBytes = null,
+        byte[]? lpcPayload = null)
     {
         ArgumentNullException.ThrowIfNull(spectralData);
 
@@ -26,11 +27,11 @@ public static class CardRenderer
 
         if (theme == CardTheme.TattooStencil)
         {
-            RenderTattooStencil(canvas, spectralData, cleanTitle);
+            RenderTattooStencil(canvas, spectralData, cleanTitle, lpcPayload);
         }
         else
         {
-            RenderStyledCard(canvas, spectralData, string.IsNullOrEmpty(cleanTitle) ? "Audio SonoCode" : cleanTitle, theme, logoPngBytes);
+            RenderStyledCard(canvas, spectralData, string.IsNullOrEmpty(cleanTitle) ? "Audio SonoCode" : cleanTitle, theme, logoPngBytes, lpcPayload);
         }
 
         using var image = surface.Snapshot();
@@ -38,9 +39,9 @@ public static class CardRenderer
         return encoded.ToArray();
     }
 
-    private static void RenderTattooStencil(SKCanvas canvas, SpectralData spectralData, string title)
+    private static void RenderTattooStencil(SKCanvas canvas, SpectralData spectralData, string title, byte[]? lpcPayload)
     {
-        // Pure white clean canvas — ONE single unified tattooable pattern, zero duplicate waveform
+        // Pure white clean canvas — pure-ink SonoMatrix (0 gray shades, scannable on any skin tone/paper/screen)
         canvas.Clear(SKColors.White);
 
         var inkColor = new SKColor(0x0A, 0x0A, 0x0A);
@@ -49,18 +50,27 @@ public static class CardRenderer
 
         if (!string.IsNullOrEmpty(title))
         {
-            using var titleFont = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Normal), 32f);
+            using var titleFont = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Normal), 30f);
             using var durFont = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Normal), 24f);
             using var inkPaint = new SKPaint { Color = inkColor, IsAntialias = true };
             using var fineLine = new SKPaint { Color = inkColor, StrokeWidth = 1.6f, IsAntialias = true };
 
-            canvas.DrawText(title, 96f, 128f, titleFont, inkPaint);
-            canvas.DrawText(durationText, SonoCodeConstants.CardWidth - 96f, 128f, SKTextAlign.Right, durFont, inkPaint);
-            canvas.DrawLine(96f, 150f, SonoCodeConstants.CardWidth - 96f, 150f, fineLine);
+            canvas.DrawText(title, 96f, 96f, titleFont, inkPaint);
+            canvas.DrawText(durationText, SonoCodeConstants.CardWidth - 96f, 96f, SKTextAlign.Right, durFont, inkPaint);
+            canvas.DrawLine(96f, 114f, SonoCodeConstants.CardWidth - 96f, 114f, fineLine);
         }
 
-        // Single unified scannable spectral pattern in pure black ink on white
-        SpectralBandCodec.DrawSpectralRegion(canvas, spectralData, inkOnLight: true);
+        if (lpcPayload is { Length: > 0 })
+        {
+            // Large, crisp 560x560 pure-ink SonoMatrix centered on the stencil
+            var rect = new SKRect(260f, 148f, 820f, 708f);
+            SonoMatrixCodec.DrawMatrixRegion(canvas, lpcPayload, inkOnLight: true, targetRect: rect);
+        }
+        else
+        {
+            var waveData = TattooWaveCodec.FromSpectralData(spectralData);
+            TattooWaveCodec.DrawWaveRegion(canvas, waveData, inkOnLight: true);
+        }
     }
 
     private static void RenderStyledCard(
@@ -68,7 +78,8 @@ public static class CardRenderer
         SpectralData spectralData,
         string title,
         CardTheme theme,
-        byte[]? logoPngBytes)
+        byte[]? logoPngBytes,
+        byte[]? lpcPayload)
     {
         var palette = GetPalette(theme);
 
@@ -100,14 +111,29 @@ public static class CardRenderer
         // Compact Branded Header
         DrawHeader(canvas, title, spectralData.DurationMs, palette, logoPngBytes);
 
-        // Single Unified Scannable Spectral Pattern
-        SpectralBandCodec.DrawSpectralRegion(canvas, spectralData, inkOnLight: false);
+        // Single Unified Scannable SonoMatrix (LPC audio embedded directly in pure-ink 2D code)
+        bool inkOnLight = theme == CardTheme.EditorialPaper;
+        if (lpcPayload is { Length: > 0 })
+        {
+            var rect = new SKRect(290f, 166f, 790f, 666f); // 500x500 centered
+            SonoMatrixCodec.DrawMatrixRegion(canvas, lpcPayload, inkOnLight: inkOnLight, targetRect: rect);
+        }
+        else
+        {
+            var waveData = TattooWaveCodec.FromSpectralData(spectralData);
+            TattooWaveCodec.DrawWaveRegion(
+                canvas,
+                waveData,
+                inkOnLight: inkOnLight,
+                accentStart: inkOnLight ? null : palette.WaveStart,
+                accentEnd: inkOnLight ? null : palette.WaveEnd);
+        }
 
         // Footer
-        using (var footerFont = new SKFont(SKTypeface.Default, 20f))
-        using (var footerPaint = new SKPaint { Color = palette.TextMuted, IsAntialias = true })
+        using var footerFont = new SKFont(SKTypeface.Default, 20f);
+        using var footerPaint = new SKPaint { Color = palette.TextMuted, IsAntialias = true };
         {
-            canvas.DrawText("SONOCODE  •  PATRÓN ÚNICO ESCANEABLE 100% OFFLINE", 96f, 704f, footerFont, footerPaint);
+            canvas.DrawText("SONOCODE  •  AUDIO LPC EMBEBIDO EN CÓDIGO 2D 100% OFFLINE", 96f, 712f, footerFont, footerPaint);
         }
     }
 

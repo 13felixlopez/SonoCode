@@ -8,10 +8,45 @@ namespace SonoCode.Platforms.Android.Services;
 
 public sealed class AndroidAudioPlayer : IAudioPlayer
 {
+    private static readonly object ActivePlayersLock = new();
+    private static readonly List<WeakReference<AndroidAudioPlayer>> ActivePlayers = [];
+
     private MediaPlayer? _player;
     private readonly System.Timers.Timer _timer;
     private string? _tempFilePath;
     private bool _disposed;
+
+    public static void PauseAllActive()
+    {
+        List<AndroidAudioPlayer> toPause = [];
+        lock (ActivePlayersLock)
+        {
+            for (int i = ActivePlayers.Count - 1; i >= 0; i--)
+            {
+                if (ActivePlayers[i].TryGetTarget(out var target) && !target._disposed)
+                {
+                    toPause.Add(target);
+                }
+                else
+                {
+                    ActivePlayers.RemoveAt(i);
+                }
+            }
+        }
+
+        foreach (var player in toPause)
+        {
+            try
+            {
+                if (player.IsPlaying)
+                    player.Pause();
+            }
+            catch
+            {
+                // Ignore transient MediaPlayer state errors during backgrounding
+            }
+        }
+    }
 
     public bool IsPlaying => _player?.IsPlaying ?? false;
     public TimeSpan Duration => _player is not null ? TimeSpan.FromMilliseconds(Math.Max(0, _player.Duration)) : TimeSpan.Zero;
@@ -25,6 +60,10 @@ public sealed class AndroidAudioPlayer : IAudioPlayer
     {
         _timer = new System.Timers.Timer(150);
         _timer.Elapsed += OnTimerElapsed;
+        lock (ActivePlayersLock)
+        {
+            ActivePlayers.Add(new WeakReference<AndroidAudioPlayer>(this));
+        }
     }
 
     public async Task LoadAsync(byte[] audioBytes, CoreAudioFormat format, CancellationToken cancellationToken = default)
@@ -151,6 +190,10 @@ public sealed class AndroidAudioPlayer : IAudioPlayer
     {
         if (_disposed) return;
         _disposed = true;
+        lock (ActivePlayersLock)
+        {
+            ActivePlayers.RemoveAll(wr => !wr.TryGetTarget(out var target) || ReferenceEquals(target, this));
+        }
         ReleasePlayer();
         _timer.Dispose();
     }

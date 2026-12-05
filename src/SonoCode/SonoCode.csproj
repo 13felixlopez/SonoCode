@@ -24,9 +24,13 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <!-- Evita desconexiones del Mono Soft Debugger (Fast Deployment / AssemblyStore) en Visual Studio -->
+    <!-- En Samsung Android 14/15, Fast Deployment (EmbedAssembliesIntoApk=false) desconecta el Mono Soft Debugger en Assembly_GetLocation -->
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
+    <!-- Compila solo para ARM64 (1 ABI en vez de 4) y evita recomprimir DLL/PDB en cada debug para mantener el deploy rápido -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">android-arm64</RuntimeIdentifier>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidStoreUncompressedFileExtensions>.dll;.pdb</AndroidStoreUncompressedFileExtensions>
   </PropertyGroup>
 
   <ItemGroup>

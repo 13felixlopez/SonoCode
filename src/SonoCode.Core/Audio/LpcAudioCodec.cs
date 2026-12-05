@@ -1,0 +1,647 @@
+using System.Buffers.Binary;
+using System.Text;
+using SonoCode.Core.Models;
+
+namespace SonoCode.Core.Audio;
+
+/// <summary>
+/// MELP-Lite / LPC-10 Natural Audio Codec (~1,200–1,600 bps) designed to embed
+/// intelligible, natural-sounding speech and recognizable audio 100% inside a 2D optical code.
+///
+/// Key anti-robotic upgrades (v2):
+/// - LPC Order 10 (5 vocal formants) quantized in Log Area Ratios (LAR)
+/// - 2-bit graduated voicing strength (unvoiced / soft mixed / strong mixed / pure voiced)
+/// - Median pitch tracking filter (eliminates robotic octave-jump glitches)
+/// - Smooth Rosenberg glottal pulse excitation + band-mixed breathiness (no harsh Dirac buzz)
+/// - G.729-style perceptual formant post-filter (cleans inter-formant noise)
+/// </summary>
+public static class LpcAudioCodec
+{
+    public const int TargetSampleRate = 8000;
+    public const int OutputWavSampleRate = 16000;
+    public const int LpcOrderV1 = 8;
+    public const int LpcOrderV2 = 10;
+    public const int BitsPerFrameV1 = 36;
+    public const int BitsPerFrameV2 = 40; // 2 voicing + 6 pitch + 5 gain + 27 LAR (4,4,3,3,3,2,2,2,2,2)
+
+    private const byte MagicByte = 0x53; // 'S'
+    private const byte CodecVersionV1 = 1;
+    private const byte CodecVersionV2 = 2;
+    private const double PreEmphasis = 0.92;
+
+    private const double MinPitchHz = 75.0;
+    private const double MaxPitchHz = 500.0;
+
+    // V1 (order 8) tables for backward compatibility
+    private static readonly int[] LarBitsV1 = [4, 4, 3, 3, 3, 3, 2, 2];
+    private static readonly double[] LarMaxAbsV1 = [3.2, 2.8, 2.2, 2.0, 1.8, 1.6, 1.4, 1.2];
+
+    // V2 (order 10) tables: 4+4+3+3+3+2+2+2+2+2 = 27 bits
+    private static readonly int[] LarBitsV2 = [4, 4, 3, 3, 3, 2, 2, 2, 2, 2];
+    private static readonly double[] LarMaxAbsV2 = [3.4, 3.0, 2.4, 2.1, 1.9, 1.7, 1.5, 1.35, 1.2, 1.05];
+
+    private const double GainRangeDb = 54.0;
+
+    /// <summary>
+    /// Compresses mono PCM audio into a compact MELP-Lite (v2) binary stream fitting within maxBytes.
+    /// </summary>
+    public static byte[] Encode(float[] pcmMono, int sampleRate, int durationMs, int maxBytes = 920)
+    {
+        ArgumentNullException.ThrowIfNull(pcmMono);
+        if (pcmMono.Length == 0)
+            throw new ArgumentException("PCM vacío.", nameof(pcmMono));
+
+        // 1) Resample to 8 kHz mono and remove DC offset
+        var pcm8k = ResampleTo8kHz(pcmMono, sampleRate);
+        RemoveDcOffset(pcm8k);
+
+        // 2) Compute optimal frame duration (ms) so the entire clip fits within maxBytes
+        // Header = 7 bytes; each V2 frame = 40 bits (5 bytes)
+        int maxFrames = Math.Max(12, ((maxBytes - 7) * 8) / BitsPerFrameV2);
+        double actualDurationMs = Math.Max(250.0, pcm8k.Length * 1000.0 / TargetSampleRate);
+        int frameMs = (int)Math.Ceiling(actualDurationMs / maxFrames);
+        frameMs = Math.Clamp(frameMs, 24, 130);
+
+        int frameStep = Math.Max(1, TargetSampleRate * frameMs / 1000);
+        int analysisLen = Math.Max(240, frameStep + 80); // >= 30 ms analysis window
+        int frameCount = Math.Min(maxFrames, Math.Max(1, (int)Math.Ceiling((double)pcm8k.Length / frameStep)));
+
+        // 3) Pre-emphasis
+        var preEmph = new double[pcm8k.Length];
+        preEmph[0] = pcm8k[0];
+        for (int i = 1; i < pcm8k.Length; i++)
+            preEmph[i] = pcm8k[i] - PreEmphasis * pcm8k[i - 1];
+
+        // 4) Analyze each frame
+        var frames = new LpcFrame[frameCount];
+        double globalMaxGain = 1e-6;
+        var window = new double[analysisLen];
+        for (int i = 0; i < analysisLen; i++)
+            window[i] = 0.54 - 0.46 * Math.Cos(2.0 * Math.PI * i / (analysisLen - 1));
+
+        var windowed = new double[analysisLen];
+        var rawWindow = new double[analysisLen];
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            int center = f * frameStep + frameStep / 2;
+            int start = center - analysisLen / 2;
+
+            double energyRaw = 0.0;
+            for (int i = 0; i < analysisLen; i++)
+            {
+                int idx = start + i;
+                double sPre = (idx >= 0 && idx < preEmph.Length) ? preEmph[idx] : 0.0;
+                double sRaw = (idx >= 0 && idx < pcm8k.Length) ? pcm8k[idx] : 0.0;
+                windowed[i] = sPre * window[i];
+                rawWindow[i] = sRaw * window[i];
+                energyRaw += rawWindow[i] * rawWindow[i];
+            }
+
+            // Autocorrelation R[0..10] with slight lag windowing (bandwidth expansion prevents sharp metallic peaks)
+            var r = new double[LpcOrderV2 + 1];
+            for (int lag = 0; lag <= LpcOrderV2; lag++)
+            {
+                double sum = 0.0;
+                for (int i = 0; i < analysisLen - lag; i++)
+                    sum += windowed[i] * windowed[i + lag];
+                // Subtle Gaussian lag window (60 Hz bandwidth expansion) -> much warmer formants
+                double bwExpand = Math.Exp(-0.5 * Math.Pow(2.0 * Math.PI * 55.0 * lag / TargetSampleRate, 2));
+                r[lag] = sum * bwExpand;
+            }
+
+            r[0] = Math.Max(r[0], 1e-9) * 1.0003;
+
+            var k = new double[LpcOrderV2];
+            double predError = LevinsonDurbin(r, LpcOrderV2, k, out _);
+            double rmsGain = Math.Sqrt(Math.Max(0.0, predError) / analysisLen);
+            if (rmsGain > globalMaxGain)
+                globalMaxGain = rmsGain;
+
+            DetectPitchAndVoicing(rawWindow, energyRaw, out int voicingLevel, out double pitchHz);
+
+            var lars = new double[LpcOrderV2];
+            for (int i = 0; i < LpcOrderV2; i++)
+            {
+                double kc = Math.Clamp(k[i], -0.96, 0.96);
+                lars[i] = Math.Log((1.0 + kc) / (1.0 - kc));
+            }
+
+            frames[f] = new LpcFrame(voicingLevel, pitchHz, rmsGain, lars);
+        }
+
+        // 5) 3-point median filter on pitch to kill robotic octave-jump glitches
+        if (frameCount >= 3)
+        {
+            var rawPitches = frames.Select(x => x.PitchHz).ToArray();
+            for (int f = 1; f < frameCount - 1; f++)
+            {
+                if (frames[f].VoicingLevel == 0) continue;
+                double a = rawPitches[f - 1], b = rawPitches[f], c = rawPitches[f + 1];
+                double med = Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c));
+                frames[f] = frames[f] with { PitchHz = med };
+            }
+        }
+
+        // 6) Bit-pack header (7 bytes) + V2 frames (40 bits = 5 bytes each)
+        int payloadBytes = 7 + (frameCount * BitsPerFrameV2 + 7) / 8;
+        var output = new byte[payloadBytes];
+        output[0] = MagicByte;
+        output[1] = CodecVersionV2;
+        output[2] = (byte)frameMs;
+        BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(3, 2), (ushort)frameCount);
+        BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(5, 2), (ushort)Math.Clamp((int)Math.Round(durationMs / 10.0), 1, 9000));
+
+        int bitPos = 7 * 8;
+        double logPitchSpan = Math.Log(MaxPitchHz / MinPitchHz);
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            var fr = frames[f];
+            WriteBits(output, ref bitPos, Math.Clamp(fr.VoicingLevel, 0, 3), 2);
+
+            int pitchQ = 0;
+            if (fr.VoicingLevel > 0)
+            {
+                double normP = Math.Log(Math.Clamp(fr.PitchHz, MinPitchHz, MaxPitchHz) / MinPitchHz) / logPitchSpan;
+                pitchQ = Math.Clamp((int)Math.Round(normP * 63.0), 0, 63);
+            }
+            WriteBits(output, ref bitPos, pitchQ, 6);
+
+            double dbRel = 20.0 * Math.Log10(Math.Max(1e-7, fr.Gain) / globalMaxGain);
+            double normGain = Math.Clamp((dbRel + GainRangeDb) / GainRangeDb, 0.0, 1.0);
+            int gainQ = fr.Gain < globalMaxGain * 0.003 ? 0 : Math.Clamp((int)Math.Round(normGain * 31.0), 1, 31);
+            WriteBits(output, ref bitPos, gainQ, 5);
+
+            for (int i = 0; i < LpcOrderV2; i++)
+            {
+                int bits = LarBitsV2[i];
+                int maxVal = (1 << bits) - 1;
+                double normLar = Math.Clamp((fr.Lars[i] + LarMaxAbsV2[i]) / (2.0 * LarMaxAbsV2[i]), 0.0, 1.0);
+                int q = Math.Clamp((int)Math.Round(normLar * maxVal), 0, maxVal);
+                WriteBits(output, ref bitPos, q, bits);
+            }
+        }
+
+        return output;
+    }
+
+    /// <summary>
+    /// Decodes an LPC v1 or MELP-Lite v2 binary payload back into natural 16-bit PCM WAV bytes.
+    /// </summary>
+    public static bool TryDecodeToWav(byte[] lpcBytes, out byte[]? wavBytes, out int durationMs)
+    {
+        wavBytes = null;
+        durationMs = 0;
+
+        if (lpcBytes is null || lpcBytes.Length < 10)
+            return false;
+
+        if (lpcBytes[0] != MagicByte)
+            return false;
+
+        byte version = lpcBytes[1];
+        if (version != CodecVersionV1 && version != CodecVersionV2)
+            return false;
+
+        int order = version == CodecVersionV2 ? LpcOrderV2 : LpcOrderV1;
+        int bitsPerFrame = version == CodecVersionV2 ? BitsPerFrameV2 : BitsPerFrameV1;
+        int[] larBits = version == CodecVersionV2 ? LarBitsV2 : LarBitsV1;
+        double[] larMaxAbs = version == CodecVersionV2 ? LarMaxAbsV2 : LarMaxAbsV1;
+
+        int frameMs = lpcBytes[2];
+        int frameCount = BinaryPrimitives.ReadUInt16LittleEndian(lpcBytes.AsSpan(3, 2));
+        int encodedDurationMs = BinaryPrimitives.ReadUInt16LittleEndian(lpcBytes.AsSpan(5, 2)) * 10;
+        if (frameMs < 15 || frameMs > 150 || frameCount < 1 || frameCount > 4000)
+            return false;
+
+        int requiredBytes = 7 + (frameCount * bitsPerFrame + 7) / 8;
+        if (lpcBytes.Length < requiredBytes)
+            return false;
+
+        // Unpack frames
+        var frames = new LpcFrame[frameCount];
+        int bitPos = 7 * 8;
+        double logPitchSpan = Math.Log(MaxPitchHz / MinPitchHz);
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            int voicingLevel = version == CodecVersionV2
+                ? ReadBits(lpcBytes, ref bitPos, 2)
+                : (ReadBits(lpcBytes, ref bitPos, 1) == 1 ? 3 : 0);
+
+            int pitchQ = ReadBits(lpcBytes, ref bitPos, 6);
+            int gainQ = ReadBits(lpcBytes, ref bitPos, 5);
+
+            double pitchHz = MinPitchHz * Math.Exp((pitchQ / 63.0) * logPitchSpan);
+            double gain = gainQ == 0
+                ? 0.0
+                : Math.Pow(10.0, ((gainQ / 31.0) * GainRangeDb - GainRangeDb) / 20.0);
+
+            var lars = new double[order];
+            for (int i = 0; i < order; i++)
+            {
+                int bits = larBits[i];
+                int maxVal = (1 << bits) - 1;
+                int q = ReadBits(lpcBytes, ref bitPos, bits);
+                lars[i] = ((double)q / maxVal) * (2.0 * larMaxAbs[i]) - larMaxAbs[i];
+            }
+
+            frames[f] = new LpcFrame(voicingLevel, pitchHz, gain, lars);
+        }
+
+        // Synthesize 8 kHz audio with Rosenberg glottal pulse + mixed voicing + G.729-style formant post-filter
+        int frameStep = Math.Max(1, TargetSampleRate * frameMs / 1000);
+        int totalSamples8k = frameCount * frameStep;
+        durationMs = encodedDurationMs > 0
+            ? Math.Clamp(encodedDurationMs, 500, SonoCodeConstants.MaxDurationMs)
+            : Math.Clamp((int)Math.Round(totalSamples8k * 1000.0 / TargetSampleRate), 500, SonoCodeConstants.MaxDurationMs);
+
+        var synth8k = new double[totalSamples8k];
+        var lpcMem = new double[order];
+        var postNumMem = new double[order];
+        var postDenMem = new double[order];
+
+        var prevLars = new double[order];
+        Array.Copy(frames[0].Lars, prevLars, order);
+        double prevGain = frames[0].Gain;
+        double prevPitch = frames[0].PitchHz;
+        double prevVoicing = VoicingRatio(frames[0].VoicingLevel);
+
+        double pitchPhase = 0.0;
+        double deEmphState = 0.0;
+        double prevGlottal = 0.0;
+        double noiseLpState = 0.0;
+        var rng = new Random(1337);
+
+        var interpLars = new double[order];
+        var a = new double[order + 1];
+        var aPostNum = new double[order + 1];
+        var aPostDen = new double[order + 1];
+
+        const int SubFrameCount = 4;
+        const double GammaNum = 0.58; // Post-filter numerator bandwidth factor
+        const double GammaDen = 0.80; // Post-filter denominator formant enhancement factor
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            var cur = frames[f];
+            double curVoicing = VoicingRatio(cur.VoicingLevel);
+            int frameStart = f * frameStep;
+
+            for (int sf = 0; sf < SubFrameCount; sf++)
+            {
+                int subStart = frameStart + (sf * frameStep) / SubFrameCount;
+                int subEnd = frameStart + ((sf + 1) * frameStep) / SubFrameCount;
+                double t = (sf + 0.5) / SubFrameCount;
+
+                for (int i = 0; i < order; i++)
+                    interpLars[i] = prevLars[i] + (cur.Lars[i] - prevLars[i]) * t;
+
+                LarsToLpcCoefficients(interpLars, a);
+
+                // Compute perceptual post-filter coefficients: A(z/GammaNum) / A(z/GammaDen)
+                double gN = GammaNum, gD = GammaDen;
+                aPostNum[0] = 1.0;
+                aPostDen[0] = 1.0;
+                for (int i = 1; i <= order; i++)
+                {
+                    aPostNum[i] = a[i] * gN;
+                    aPostDen[i] = a[i] * gD;
+                    gN *= GammaNum;
+                    gD *= GammaDen;
+                }
+
+                double gain = prevGain + (cur.Gain - prevGain) * t;
+                double voicing = prevVoicing + (curVoicing - prevVoicing) * t;
+                double pitchHz = (cur.VoicingLevel > 0 && prevPitch > 0)
+                    ? prevPitch + (cur.PitchHz - prevPitch) * t
+                    : cur.PitchHz;
+
+                // Subtle micro-jitter (0.4%) breaks up mechanical periodicity without affecting pitch
+                double jitter = 1.0 + (rng.NextDouble() * 2.0 - 1.0) * 0.004;
+                double periodSamples = (TargetSampleRate / Math.Clamp(pitchHz, MinPitchHz, MaxPitchHz)) * jitter;
+
+                for (int n = subStart; n < subEnd && n < totalSamples8k; n++)
+                {
+                    // 1) Smooth Rosenberg glottal pulse derivative (warm, human vocal fold excitation)
+                    pitchPhase += 1.0;
+                    if (pitchPhase >= periodSamples)
+                        pitchPhase -= periodSamples;
+
+                    double u = pitchPhase / periodSamples; // 0..1 within pitch period
+                    double glottalFlow;
+                    if (u < 0.40)
+                    {
+                        // Smooth opening phase
+                        glottalFlow = 0.5 * (1.0 - Math.Cos(Math.PI * u / 0.40));
+                    }
+                    else if (u < 0.56)
+                    {
+                        // Smooth closing phase
+                        glottalFlow = Math.Cos(Math.PI * 0.5 * (u - 0.40) / 0.16);
+                    }
+                    else
+                    {
+                        glottalFlow = 0.0;
+                    }
+
+                    // Derivative of glottal flow = natural vocal tract excitation
+                    double voicedExc = (glottalFlow - prevGlottal) * Math.Sqrt(periodSamples) * 1.45;
+                    prevGlottal = glottalFlow;
+
+                    // 2) Unvoiced / breathiness noise excitation (gently shaped)
+                    double white = rng.NextDouble() * 2.0 - 1.0;
+                    noiseLpState = 0.35 * white + 0.65 * noiseLpState;
+                    double unvoicedExc = (white - 0.35 * noiseLpState) * 1.15;
+
+                    // 3) Mixed excitation according to graduated voicing level
+                    double exc = voicedExc * voicing + unvoicedExc * (1.0 - voicing * 0.88);
+
+                    // 4) All-pole LPC synthesis filter
+                    double y = exc * gain;
+                    for (int i = 0; i < order; i++)
+                        y -= a[i + 1] * lpcMem[i];
+
+                    y = Math.Clamp(y, -8.0, 8.0);
+                    for (int i = order - 1; i > 0; i--)
+                        lpcMem[i] = lpcMem[i - 1];
+                    lpcMem[0] = y;
+
+                    // 5) G.729-style perceptual formant post-filter (reduces buzzy inter-formant noise)
+                    double postNum = y;
+                    for (int i = 0; i < order; i++)
+                        postNum += aPostNum[i + 1] * postNumMem[i];
+                    for (int i = order - 1; i > 0; i--)
+                        postNumMem[i] = postNumMem[i - 1];
+                    postNumMem[0] = y;
+
+                    double postOut = postNum;
+                    for (int i = 0; i < order; i++)
+                        postOut -= aPostDen[i + 1] * postDenMem[i];
+                    postOut = Math.Clamp(postOut, -8.0, 8.0);
+                    for (int i = order - 1; i > 0; i--)
+                        postDenMem[i] = postDenMem[i - 1];
+                    postDenMem[0] = postOut;
+
+                    // 6) De-emphasis filter
+                    deEmphState = postOut + PreEmphasis * deEmphState;
+                    synth8k[n] = deEmphState;
+                }
+            }
+
+            Array.Copy(cur.Lars, prevLars, order);
+            prevGain = cur.Gain;
+            prevVoicing = curVoicing;
+            if (cur.VoicingLevel > 0)
+                prevPitch = cur.PitchHz;
+        }
+
+        // Upsample 2x (8 kHz -> 16 kHz) with cubic-like smooth interpolation + soft limiting
+        var synth16k = new double[totalSamples8k * 2];
+        double maxAbs = 0.0;
+        for (int i = 0; i < totalSamples8k; i++)
+        {
+            double sPrev = i > 0 ? synth8k[i - 1] : synth8k[0];
+            double s0 = synth8k[i];
+            double s1 = i + 1 < totalSamples8k ? synth8k[i + 1] : s0;
+            double s2 = i + 2 < totalSamples8k ? synth8k[i + 2] : s1;
+
+            // Catmull-Rom midpoint for cleaner highs without aliasing
+            double mid = 0.5625 * (s0 + s1) - 0.0625 * (sPrev + s2);
+            synth16k[i * 2] = s0;
+            synth16k[i * 2 + 1] = mid;
+            double a0 = Math.Abs(s0);
+            if (a0 > maxAbs) maxAbs = a0;
+        }
+
+        int fadeLen = Math.Min(synth16k.Length / 4, OutputWavSampleRate / 50);
+        for (int i = 0; i < fadeLen; i++)
+        {
+            double env = (double)i / fadeLen;
+            synth16k[i] *= env;
+            synth16k[synth16k.Length - 1 - i] *= env;
+        }
+
+        double scale = maxAbs > 1e-6 ? 0.88 / maxAbs : 0.0;
+        wavBytes = EncodeWavPcm16(synth16k, scale, OutputWavSampleRate);
+        return true;
+    }
+
+    private static double VoicingRatio(int level) => level switch
+    {
+        0 => 0.0,
+        1 => 0.35,
+        2 => 0.72,
+        _ => 1.0
+    };
+
+    private static double LevinsonDurbin(double[] r, int order, double[] reflectionK, out double[] a)
+    {
+        a = new double[order + 1];
+        a[0] = 1.0;
+        double err = r[0];
+        var aPrev = new double[order + 1];
+
+        for (int m = 1; m <= order; m++)
+        {
+            double acc = r[m];
+            for (int j = 1; j < m; j++)
+                acc += a[j] * r[m - j];
+
+            double km = err > 1e-12 ? -acc / err : 0.0;
+            km = Math.Clamp(km, -0.96, 0.96);
+            reflectionK[m - 1] = km;
+
+            Array.Copy(a, aPrev, m);
+            a[m] = km;
+            for (int j = 1; j < m; j++)
+                a[j] = aPrev[j] + km * aPrev[m - j];
+
+            err *= (1.0 - km * km);
+            if (err < 1e-12) err = 1e-12;
+        }
+
+        return err;
+    }
+
+    private static void LarsToLpcCoefficients(double[] lars, double[] a)
+    {
+        int order = lars.Length;
+        Array.Clear(a, 0, order + 1);
+        a[0] = 1.0;
+        var prev = new double[order + 1];
+
+        for (int m = 1; m <= order; m++)
+        {
+            double e = Math.Exp(lars[m - 1]);
+            double km = Math.Clamp((e - 1.0) / (e + 1.0), -0.96, 0.96);
+
+            Array.Copy(a, prev, m);
+            a[m] = km;
+            for (int j = 1; j < m; j++)
+                a[j] = prev[j] + km * prev[m - j];
+        }
+    }
+
+    private static void DetectPitchAndVoicing(double[] frame, double energy, out int voicingLevel, out double pitchHz)
+    {
+        voicingLevel = 0;
+        pitchHz = 160.0;
+
+        if (energy < 1e-7)
+            return;
+
+        int minLag = (int)(TargetSampleRate / MaxPitchHz); // 16 samples (500 Hz)
+        int maxLag = Math.Min(frame.Length - 20, (int)(TargetSampleRate / MinPitchHz)); // 106 samples (75 Hz)
+
+        double bestCorr = 0.0;
+        int bestLag = minLag;
+
+        for (int lag = minLag; lag <= maxLag; lag++)
+        {
+            double num = 0.0, den1 = 0.0, den2 = 0.0;
+            int len = frame.Length - lag;
+            for (int i = 0; i < len; i++)
+            {
+                double x = frame[i];
+                double y = frame[i + lag];
+                num += x * y;
+                den1 += x * x;
+                den2 += y * y;
+            }
+
+            double corr = num / (Math.Sqrt(den1 * den2) + 1e-12);
+            double weighted = corr * (1.0 - 0.06 * ((double)(lag - minLag) / Math.Max(1, maxLag - minLag)));
+            if (weighted > bestCorr)
+            {
+                bestCorr = weighted;
+                bestLag = lag;
+            }
+        }
+
+        int zcr = 0;
+        for (int i = 1; i < frame.Length; i++)
+        {
+            if ((frame[i] >= 0 && frame[i - 1] < 0) || (frame[i] < 0 && frame[i - 1] >= 0))
+                zcr++;
+        }
+        double zcrRate = (double)zcr / frame.Length;
+
+        pitchHz = (double)TargetSampleRate / bestLag;
+
+        // Graduated 4-level voicing prevents abrupt robotic switching
+        if (zcrRate > 0.38 || bestCorr < 0.28)
+            voicingLevel = 0; // Unvoiced consonant / percussion
+        else if (bestCorr < 0.44)
+            voicingLevel = 1; // Soft mixed (breathy voice / textured music)
+        else if (bestCorr < 0.62)
+            voicingLevel = 2; // Strong mixed
+        else
+            voicingLevel = 3; // Clear voiced vowel / clean tone
+    }
+
+    private static void RemoveDcOffset(double[] samples)
+    {
+        double mean = 0.0;
+        for (int i = 0; i < samples.Length; i++) mean += samples[i];
+        mean /= Math.Max(1, samples.Length);
+        for (int i = 0; i < samples.Length; i++) samples[i] -= mean;
+    }
+
+    private static double[] ResampleTo8kHz(float[] pcm, int sampleRate)
+    {
+        if (sampleRate == TargetSampleRate)
+        {
+            var direct = new double[pcm.Length];
+            for (int i = 0; i < pcm.Length; i++) direct[i] = pcm[i];
+            return direct;
+        }
+
+        double ratio = (double)sampleRate / TargetSampleRate;
+        int outLen = Math.Max(1, (int)Math.Round(pcm.Length / ratio));
+        var resampled = new double[outLen];
+
+        int kernelRadius = Math.Max(0, (int)Math.Floor(ratio * 0.5));
+        for (int i = 0; i < outLen; i++)
+        {
+            double srcPos = i * ratio;
+            if (kernelRadius == 0)
+            {
+                int idx = Math.Clamp((int)srcPos, 0, pcm.Length - 1);
+                int next = Math.Min(pcm.Length - 1, idx + 1);
+                double frac = srcPos - idx;
+                resampled[i] = pcm[idx] * (1.0 - frac) + pcm[next] * frac;
+            }
+            else
+            {
+                int c = (int)Math.Round(srcPos);
+                int lo = Math.Max(0, c - kernelRadius);
+                int hi = Math.Min(pcm.Length - 1, c + kernelRadius);
+                double sum = 0.0;
+                for (int j = lo; j <= hi; j++) sum += pcm[j];
+                resampled[i] = sum / (hi - lo + 1);
+            }
+        }
+
+        return resampled;
+    }
+
+    private static void WriteBits(byte[] buffer, ref int bitPos, int value, int bitCount)
+    {
+        for (int i = bitCount - 1; i >= 0; i--)
+        {
+            if (((value >> i) & 1) != 0)
+                buffer[bitPos >> 3] |= (byte)(1 << (7 - (bitPos & 7)));
+            bitPos++;
+        }
+    }
+
+    private static int ReadBits(byte[] buffer, ref int bitPos, int bitCount)
+    {
+        int val = 0;
+        for (int i = 0; i < bitCount; i++)
+        {
+            int bit = (buffer[bitPos >> 3] >> (7 - (bitPos & 7))) & 1;
+            val = (val << 1) | bit;
+            bitPos++;
+        }
+        return val;
+    }
+
+    private static byte[] EncodeWavPcm16(double[] samples, double scale, int sampleRate)
+    {
+        int dataSize = samples.Length * 2;
+        var wav = new byte[44 + dataSize];
+        var span = wav.AsSpan();
+
+        Encoding.ASCII.GetBytes("RIFF").CopyTo(span[..4]);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(4, 4), 36 + dataSize);
+        Encoding.ASCII.GetBytes("WAVE").CopyTo(span.Slice(8, 4));
+
+        Encoding.ASCII.GetBytes("fmt ").CopyTo(span.Slice(12, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(16, 4), 16);
+        BinaryPrimitives.WriteInt16LittleEndian(span.Slice(20, 2), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(span.Slice(22, 2), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(24, 4), sampleRate);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(28, 4), sampleRate * 2);
+        BinaryPrimitives.WriteInt16LittleEndian(span.Slice(32, 2), 2);
+        BinaryPrimitives.WriteInt16LittleEndian(span.Slice(34, 2), 16);
+
+        Encoding.ASCII.GetBytes("data").CopyTo(span.Slice(36, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(40, 4), dataSize);
+
+        int offset = 44;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            double v = Math.Clamp(samples[i] * scale, -1.0, 1.0);
+            short pcm = (short)Math.Round(v * short.MaxValue);
+            BinaryPrimitives.WriteInt16LittleEndian(span.Slice(offset, 2), pcm);
+            offset += 2;
+        }
+
+        return wav;
+    }
+
+    private readonly record struct LpcFrame(int VoicingLevel, double PitchHz, double Gain, double[] Lars);
+}

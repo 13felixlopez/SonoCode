@@ -176,9 +176,9 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             }
             else
             {
-                ModeBadgeText = "MODO VISUAL (SÍNTESIS OFFLINE)";
+                ModeBadgeText = "SONOMATRIX LPC (100% OFFLINE)";
                 ModeBadgeColor = Color.FromArgb("#8B5CF6");
-                StatusMessage = "Banda espectral leída y sintetizada 100% offline.";
+                StatusMessage = "Audio decodificado directamente desde el código visual 100% offline.";
             }
 
             _audioPlayer.Play();
