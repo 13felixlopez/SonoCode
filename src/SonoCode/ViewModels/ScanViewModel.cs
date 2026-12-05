@@ -130,6 +130,53 @@ public partial class ScanViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task CaptureWavePhotoAsync()
+    {
+        if (IsBusy) return;
+
+        try
+        {
+            IsLiveScanning = false;
+            var camStatus = await Permissions.CheckStatusAsync<Permissions.Camera>();
+            if (camStatus != PermissionStatus.Granted)
+            {
+                camStatus = await Permissions.RequestAsync<Permissions.Camera>();
+                if (camStatus != PermissionStatus.Granted)
+                {
+                    IsError = true;
+                    StatusMessage = "Se necesita permiso de cámara para escanear la Onda Tatuable.";
+                    return;
+                }
+            }
+
+            if (!MediaPicker.Default.IsCaptureSupported)
+            {
+                IsError = true;
+                StatusMessage = "Este dispositivo no admite captura con cámara.";
+                return;
+            }
+
+            var photo = await MediaPicker.Default.CapturePhotoAsync(new MediaPickerOptions
+            {
+                Title = "Encuadra la Onda SonoCode y sus 4 esquinas"
+            });
+
+            if (photo is null)
+                return;
+
+            await using var stream = await photo.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            await DecodeAndLoadAsync(ms.ToArray());
+        }
+        catch (Exception ex)
+        {
+            IsError = true;
+            StatusMessage = $"Error al escanear la onda: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
     private void StopLiveScan()
     {
         IsLiveScanning = false;

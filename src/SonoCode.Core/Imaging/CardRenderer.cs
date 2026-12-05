@@ -12,7 +12,8 @@ public static class CardRenderer
         byte[]? logoPngBytes = null,
         byte[]? lpcPayload = null,
         byte[]? opusPayload = null,
-        byte[]? snacNeuralPayload = null)
+        byte[]? snacNeuralPayload = null,
+        byte[]? waveCodePayload = null)
     {
         ArgumentNullException.ThrowIfNull(spectralData);
 
@@ -29,11 +30,11 @@ public static class CardRenderer
 
         if (theme == CardTheme.TattooStencil)
         {
-            RenderTattooStencil(canvas, spectralData, cleanTitle, lpcPayload, opusPayload, snacNeuralPayload);
+            RenderTattooStencil(canvas, spectralData, cleanTitle, lpcPayload, opusPayload, snacNeuralPayload, waveCodePayload);
         }
         else
         {
-            RenderStyledCard(canvas, spectralData, string.IsNullOrEmpty(cleanTitle) ? "Audio SonoCode" : cleanTitle, theme, logoPngBytes, lpcPayload, opusPayload, snacNeuralPayload);
+            RenderStyledCard(canvas, spectralData, string.IsNullOrEmpty(cleanTitle) ? "Audio SonoCode" : cleanTitle, theme, logoPngBytes, lpcPayload, opusPayload, snacNeuralPayload, waveCodePayload);
         }
 
         using var image = surface.Snapshot();
@@ -41,9 +42,9 @@ public static class CardRenderer
         return encoded.ToArray();
     }
 
-    private static void RenderTattooStencil(SKCanvas canvas, SpectralData spectralData, string title, byte[]? lpcPayload, byte[]? opusPayload, byte[]? snacNeuralPayload)
+    private static void RenderTattooStencil(SKCanvas canvas, SpectralData spectralData, string title, byte[]? lpcPayload, byte[]? opusPayload, byte[]? snacNeuralPayload, byte[]? waveCodePayload)
     {
-        // Pure white clean canvas — pure-ink rounded QR (0 gray shades, scannable in ~50 ms by ML Kit)
+        // Pure white clean canvas — pure black ink, zero gray shades
         canvas.Clear(SKColors.White);
 
         var inkColor = new SKColor(0x0A, 0x0A, 0x0A);
@@ -63,7 +64,11 @@ public static class CardRenderer
         }
 
         var rect = new SKRect(260f, 148f, 820f, 708f);
-        if (snacNeuralPayload is { Length: > 0 })
+        if (waveCodePayload is { Length: > 0 })
+        {
+            SonoWaveCodec.DrawWaveCode(canvas, waveCodePayload);
+        }
+        else if (snacNeuralPayload is { Length: > 0 })
         {
             QrOpusCodec.DrawQrRegion(canvas, snacNeuralPayload, rect, isSnacNeural: true);
         }
@@ -90,7 +95,8 @@ public static class CardRenderer
         byte[]? logoPngBytes,
         byte[]? lpcPayload,
         byte[]? opusPayload,
-        byte[]? snacNeuralPayload)
+        byte[]? snacNeuralPayload,
+        byte[]? waveCodePayload)
     {
         var palette = GetPalette(theme);
 
@@ -122,8 +128,13 @@ public static class CardRenderer
         // Compact Branded Header
         DrawHeader(canvas, title, spectralData.DurationMs, palette, logoPngBytes);
 
-        // Single Unified Scannable QR (SNAC 24kHz Neural AI or Opus) on a crisp pure-white high-contrast tile
-        if (snacNeuralPayload is { Length: > 0 } || opusPayload is { Length: > 0 } || lpcPayload is { Length: > 0 })
+        // Single Unified Scannable Pattern on a crisp pure-white high-contrast tile
+        if (waveCodePayload is { Length: > 0 })
+        {
+            var outerTile = new SKRect(58f, 156f, 1022f, 666f);
+            SonoWaveCodec.DrawWaveCode(canvas, waveCodePayload, outerTile);
+        }
+        else if (snacNeuralPayload is { Length: > 0 } || opusPayload is { Length: > 0 } || lpcPayload is { Length: > 0 })
         {
             var outerTile = new SKRect(262f, 152f, 818f, 680f);
             using (var tileBg = new SKPaint { Color = SKColors.White, IsAntialias = true })
@@ -152,9 +163,11 @@ public static class CardRenderer
         }
 
         // Footer
-        string footerLabel = snacNeuralPayload is { Length: > 0 }
-            ? "SONOCODE  •  IA NEURAL SNAC 24KHZ EN QR 100% OFFLINE"
-            : "SONOCODE  •  AUDIO OPUS HD EN QR 100% OFFLINE";
+        string footerLabel = waveCodePayload is { Length: > 0 }
+            ? "SONOCODE  •  ONDA TATUABLE SIN QR 100% OFFLINE"
+            : snacNeuralPayload is { Length: > 0 }
+                ? "SONOCODE  •  IA NEURAL SNAC 24KHZ EN QR 100% OFFLINE"
+                : "SONOCODE  •  AUDIO OPUS HD EN QR 100% OFFLINE";
         using var footerFont = new SKFont(SKTypeface.Default, 20f);
         using var footerPaint = new SKPaint { Color = palette.TextMuted, IsAntialias = true };
         {

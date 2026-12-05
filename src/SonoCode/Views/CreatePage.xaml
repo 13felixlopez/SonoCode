@@ -294,6 +294,27 @@
 
                 <!-- Card Customization -->
                 <VerticalStackLayout Spacing="10" Margin="0,4,0,0">
+                    <Label Text="Formato del código"
+                           FontSize="13"
+                           FontAttributes="Bold"
+                           TextColor="{StaticResource TextSecondary}" />
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button Text="Onda Tatuable"
+                                Style="{StaticResource ThemeChipButton}"
+                                BackgroundColor="#FFFFFF"
+                                TextColor="#0A0A0A"
+                                Command="{Binding SelectVisualStyleCommand}"
+                                CommandParameter="TattooWave" />
+                        <Button Grid.Column="1"
+                                Text="QR Alta Fidelidad"
+                                Style="{StaticResource ThemeChipButton}"
+                                BackgroundColor="#162138"
+                                TextColor="#22D3EE"
+                                Command="{Binding SelectVisualStyleCommand}"
+                                CommandParameter="HighFidelityQr" />
+                    </Grid>
+
                     <Label Text="Personalizar tarjeta"
                            FontSize="13"
                            FontAttributes="Bold"

@@ -26,6 +26,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private string _cardTitle = string.Empty;
     [ObservableProperty] private CardTheme _selectedTheme = CardTheme.TattooStencil;
+    [ObservableProperty] private CodeVisualStyle _selectedVisualStyle = CodeVisualStyle.TattooWave;
     [ObservableProperty] private ImageSource? _cardPreview;
     [ObservableProperty] private bool _hasCard;
     [ObservableProperty] private bool _isBusy;
@@ -120,6 +121,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
 
     partial void OnSelectedThemeChanged(CardTheme value)
+    {
+        if (_currentAudio is not null)
+            _ = RegenerateCardAsync();
+    }
+
+    partial void OnSelectedVisualStyleChanged(CodeVisualStyle value)
     {
         if (_currentAudio is not null)
             _ = RegenerateCardAsync();
@@ -420,6 +427,14 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void SelectVisualStyle(string styleName)
+    {
+        SelectedVisualStyle = styleName == "HighFidelityQr"
+            ? CodeVisualStyle.HighFidelityQr
+            : CodeVisualStyle.TattooWave;
+    }
+
+    [RelayCommand]
     private void SelectTheme(string themeName)
     {
         SelectedTheme = themeName switch
@@ -540,10 +555,11 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var logo = await LoadLogoBytesAsync();
         var title = string.IsNullOrWhiteSpace(CardTitle) ? _currentAudio.SuggestedTitle : CardTitle;
         var theme = SelectedTheme;
+        var visualStyle = SelectedVisualStyle;
         var audio = _currentAudio;
 
         byte[]? snacPayload = null;
-        if (_neuralCodec.IsReady)
+        if (visualStyle == CodeVisualStyle.HighFidelityQr && _neuralCodec.IsReady)
         {
             try
             {
@@ -555,10 +571,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             }
         }
 
-        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload));
+        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload, visualStyle));
         _currentCardPng = pngBytes;
         HasCard = true;
-        var codecLabel = snacPayload is { Length: > 0 } ? "IA SNAC 24kHz" : "Opus HD";
+        var codecLabel = visualStyle == CodeVisualStyle.TattooWave
+            ? "Onda Tatuable (Sin QR)"
+            : snacPayload is { Length: > 0 } ? "QR + IA SNAC 24kHz" : "QR + Opus HD";
         var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta HD";
         CardSizeInfo = $"{styleLabel} • {codecLabel} • {pngBytes.Length / 1024.0:0.0} KB";
         CardPreview = ImageSource.FromStream(() => new MemoryStream(pngBytes));

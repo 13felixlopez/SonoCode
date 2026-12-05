@@ -360,7 +360,7 @@ public class CardRoundTripTests
         canvas.DrawBitmap(cardBmp, 0, 0);
         using (var glarePaint = new SKPaint { Color = SKColors.White, IsAntialias = true })
         {
-            canvas.DrawCircle(770f, 658f, 68f, glarePaint);
+            canvas.DrawCircle(SonoWaveCodec.CanonicalBR.X, SonoWaveCodec.CanonicalBR.Y, 62f, glarePaint);
         }
 
         using var img = surface.Snapshot();
@@ -371,6 +371,23 @@ public class CardRoundTripTests
         Assert.True(decoded.Success, decoded.ErrorMessage);
         Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
         Assert.Equal(4_000, decoded.DurationMs);
+    }
+
+    [Fact]
+    public void EncodeAndDecode_HighFidelityQrMode_RecoversOpusAudio()
+    {
+        var engine = new SonoCodeEngine();
+        var audio = CreateSyntheticAudio(durationMs: 4_000, freqHz: 440f);
+        var cardPng = engine.EncodeCard(audio, "QR Opus", CardTheme.TattooStencil, visualStyle: CodeVisualStyle.HighFidelityQr);
+        var stripped = PngAudioCodec.StripAudioChunk(cardPng);
+
+        var decoded = engine.DecodeImage(stripped);
+
+        Assert.True(decoded.Success, decoded.ErrorMessage);
+        Assert.Equal(DecodeMode.VisualSpectralSynthesis, decoded.Mode);
+        Assert.Equal(4_000, decoded.DurationMs);
+        Assert.NotNull(decoded.AudioBytes);
+        Assert.True(decoded.AudioBytes!.Length > 44);
     }
 
     [Fact]

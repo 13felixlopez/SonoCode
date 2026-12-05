@@ -12,7 +12,8 @@ public sealed class SonoCodeEngine
         string title,
         CardTheme theme = CardTheme.Midnight,
         byte[]? logoPngBytes = null,
-        byte[]? snacNeuralPayload = null)
+        byte[]? snacNeuralPayload = null,
+        CodeVisualStyle visualStyle = CodeVisualStyle.TattooWave)
     {
         ArgumentNullException.ThrowIfNull(audio);
 
@@ -24,13 +25,33 @@ public sealed class SonoCodeEngine
         }
 
         var spectralData = WaveformAnalyzer.Analyze(audio.PcmSamplesMono, audio.PcmSampleRate, audio.DurationMs);
-        byte[]? opusPayload = snacNeuralPayload is { Length: > 0 }
-            ? null
-            : OpusAudioCodec.Encode(
+
+        byte[]? waveCodePayload = null;
+        byte[]? opusPayload = null;
+        byte[]? effectiveSnac = null;
+
+        if (visualStyle == CodeVisualStyle.TattooWave)
+        {
+            // Minimalist 3-line pure-ink soundwave (ZERO QR squares, 180 simple strokes)
+            waveCodePayload = LpcAudioCodec.Encode(
                 audio.PcmSamplesMono,
                 audio.PcmSampleRate,
                 audio.DurationMs,
-                OpusAudioCodec.MaxQrBinaryBytes);
+                SonoWaveCodec.MaxPayloadBytes);
+        }
+        else
+        {
+            effectiveSnac = snacNeuralPayload;
+            if (effectiveSnac is not { Length: > 0 })
+            {
+                opusPayload = OpusAudioCodec.Encode(
+                    audio.PcmSamplesMono,
+                    audio.PcmSampleRate,
+                    audio.DurationMs,
+                    OpusAudioCodec.MaxQrBinaryBytes);
+            }
+        }
+
         var cardPng = CardRenderer.RenderCardPng(
             spectralData,
             title,
@@ -38,7 +59,8 @@ public sealed class SonoCodeEngine
             logoPngBytes,
             lpcPayload: null,
             opusPayload: opusPayload,
-            snacNeuralPayload: snacNeuralPayload);
+            snacNeuralPayload: effectiveSnac,
+            waveCodePayload: waveCodePayload);
         var payload = new AudioPayload(audio.Format, audio.DurationMs, audio.CompressedAudioBytes);
 
         return PngAudioCodec.Embed(cardPng, payload);
@@ -93,7 +115,21 @@ public sealed class SonoCodeEngine
             return new DecodeResult(false, DecodeMode.None, AudioFormat.Unknown, 0, null, "No se pudo leer el archivo de imagen.");
         }
 
-        // 2a) Primary: Standard ISO QR carrying high-clarity Opus audio (Base45)
+        // 2a) Primary Tattoo Style: Minimalist 3-line SonoWave bar code (ZERO QR squares)
+        if (SonoWaveCodec.TryDecode(bitmap, out var waveLpcBytes, out _) && waveLpcBytes is not null)
+        {
+            if (LpcAudioCodec.TryDecodeToWav(waveLpcBytes, out var waveWav, out var waveDurMs) && waveWav is not null)
+            {
+                return new DecodeResult(
+                    Success: true,
+                    Mode: DecodeMode.VisualSpectralSynthesis,
+                    AudioFormat: AudioFormat.Wav,
+                    DurationMs: waveDurMs,
+                    AudioBytes: waveWav);
+            }
+        }
+
+        // 2b) High-Fidelity QR: Standard ISO QR carrying Opus audio (Base45)
         if (QrOpusCodec.TryDecodeBitmap(bitmap, out var opusWav, out var opusDurationMs) && opusWav is not null)
         {
             return new DecodeResult(

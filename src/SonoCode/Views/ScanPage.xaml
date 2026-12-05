@@ -17,18 +17,30 @@
                 Subtitle="Sube un PNG para escuchar el audio original HD o escanéalo con la cámara." />
 
             <!-- Primary Input Actions -->
-            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                <Button Text="Subir PNG"
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                <Button Text="Escanear Onda"
                         Style="{StaticResource PrimaryButton}"
+                        FontSize="12"
+                        Padding="6,10"
+                        Command="{Binding CaptureWavePhotoCommand}"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Fotografiar Onda Tatuable SonoCode" />
+                <Button Grid.Column="1"
+                        Text="QR en vivo"
+                        Style="{StaticResource SecondaryButton}"
+                        FontSize="12"
+                        Padding="6,10"
+                        Command="{Binding ScanWithCameraCommand}"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        SemanticProperties.Description="Escanear código QR SonoCode en vivo con la cámara" />
+                <Button Grid.Column="2"
+                        Text="Subir PNG"
+                        Style="{StaticResource SecondaryButton}"
+                        FontSize="12"
+                        Padding="6,10"
                         Command="{Binding PickImageCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
                         SemanticProperties.Description="Subir imagen de tarjeta SonoCode desde el dispositivo" />
-                <Button Grid.Column="1"
-                        Text="Usar cámara"
-                        Style="{StaticResource SecondaryButton}"
-                        Command="{Binding ScanWithCameraCommand}"
-                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Escanear tarjeta SonoCode con la cámara" />
             </Grid>
 
             <!-- Semantic Status / Error Banner -->

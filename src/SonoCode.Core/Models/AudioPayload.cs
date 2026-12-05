@@ -13,6 +13,12 @@ public enum CardTheme
     TattooStencil = 3
 }
 
+public enum CodeVisualStyle
+{
+    TattooWave = 0,      // Minimalist 3-line vertical bar wave (ZERO QR squares, easiest to tattoo)
+    HighFidelityQr = 1   // Standard ISO QR with Opus / SNAC 24kHz AI (highest audio clarity)
+}
+
 public sealed record SpectralData(
     int DurationMs,
     float[] WaveformBars,
