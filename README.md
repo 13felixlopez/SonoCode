@@ -1,6 +1,6 @@
 # SonoCode
 
-**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 6 segundos) en una **Tarjeta Sonora PNG y Código Óptico 2D (`SonoMatrix`) 100% offline** — sin servidores, sin internet y sin bases de datos externas.
+**SonoCode** es una aplicación Android desarrollada en **.NET 9 MAUI** que convierte cualquier audio o grabación de voz (hasta 60 segundos) en un **QR Tatuable ultra-simple (`29×29`, corrección de errores nivel H 30%)** con **audio 100% original HD cifrado con AES-128-GCM**, sincronizado con **Firebase Storage** y con **caché local 100% offline**.
 
 ---
 
@@ -49,6 +49,31 @@ SonoCode.sln
    - Si todavía no se activó la IA SNAC, usa **Opus SILK/VoIP** (`SC1:...`) sin requerir descarga previa.
 3. **Escáner en Vivo con Google ML Kit (`BarcodeScanning.Native.Maui`) + `ZXing.Net`:**
    - Al tocar **Usar cámara**, se abre un visor en vivo que detecta y reproduce tanto códigos **`SC2:` (IA SNAC 24kHz)** como **`SC1:` (Opus)** en **~50 ms** desde pantallas de PC, papel o piel.
+
+---
+
+## Configurar Firebase Storage (3 pasos)
+
+Para que **otros celulares** puedan escanear tu tatuaje QR `29×29` por primera vez y descargar el audio original HD cifrado (quedando en caché offline para siempre):
+
+1. En [Firebase Console](https://console.firebase.google.com), crea un proyecto y habilita **Storage**.
+2. Copia el nombre de tu bucket (ej: `mi-proyecto.firebasestorage.app`), abre **SonoCode → Crear**, toca el botón **Firebase** arriba a la derecha y pégalo.
+3. En **Firebase Storage → Rules**, usa estas reglas para permitir subir y leer únicamente archivos cifrados `.enc` menores a 3 MB dentro de `sonocode/`:
+
+```javascript
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /sonocode/{fileName} {
+      allow read: if fileName.matches('^[a-f0-9]{16}\\.enc$');
+      allow write: if fileName.matches('^[a-f0-9]{16}\\.enc$')
+                   && request.resource.size < 3 * 1024 * 1024;
+    }
+  }
+}
+```
+
+> **Privacidad Zero-Knowledge:** El audio se cifra en el teléfono con **AES-128-GCM** antes de subirlo. La clave de descifrado **nunca se guarda en Firebase**; vive únicamente dentro del QR tatuado.
 
 ---
 

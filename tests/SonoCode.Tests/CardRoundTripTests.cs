@@ -437,6 +437,41 @@ public class CardRoundTripTests
     }
 
     [Fact]
+    public void CloudVaultCrypto_GeneratesTiny29x29EccHQrAndDecryptsExactAudioHd()
+    {
+        var originalAudio = new byte[16_384];
+        new Random(7).NextBytes(originalAudio);
+
+        var blob = SonoCode.Core.Audio.CloudVaultCrypto.EncryptAudio(
+            originalAudio,
+            AudioFormat.M4aAac,
+            durationMs: 42_000,
+            out string idHex,
+            out var key,
+            out string qrText);
+
+        Assert.StartsWith("SC3:", qrText);
+        Assert.Equal(40, qrText.Length); // Tiny 40-char Alphanumeric QR -> 29x29 at ECC Level H (30% damage tolerance)!
+
+        // Render card in CloudTattooQr mode and read QR back via ZXing
+        var engine = new SonoCodeEngine();
+        var fakeAudio = CreateSyntheticAudio(durationMs: 4_000);
+        var cardPng = engine.EncodeCard(fakeAudio, "Tatuaje HD", CardTheme.TattooStencil, visualStyle: CodeVisualStyle.CloudTattooQr, cloudQrText: qrText);
+        var stripped = PngAudioCodec.StripAudioChunk(cardPng);
+
+        using var bmp = SKBitmap.Decode(stripped);
+        Assert.True(QrOpusCodec.TryReadRawQrText(bmp, out var readQr));
+        Assert.Equal(qrText, readQr);
+
+        Assert.True(SonoCode.Core.Audio.CloudVaultCrypto.TryParseQrText(readQr!, out var parsedId, out var parsedKey));
+        Assert.Equal(idHex, parsedId);
+        Assert.True(SonoCode.Core.Audio.CloudVaultCrypto.TryDecryptAudio(blob, parsedKey!, out var fmt, out int durMs, out var recoveredAudio));
+        Assert.Equal(AudioFormat.M4aAac, fmt);
+        Assert.Equal(42_000, durMs);
+        Assert.Equal(originalAudio, recoveredAudio);
+    }
+
+    [Fact]
     public void Decode_PlainImageWithoutSonoCode_ReturnsGracefulFailure()
     {
         var engine = new SonoCodeEngine();

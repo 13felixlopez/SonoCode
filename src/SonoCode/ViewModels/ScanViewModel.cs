@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SonoCode.Core;
+using SonoCode.Core.Audio;
 using SonoCode.Core.Imaging;
 using SonoCode.Core.Interfaces;
 using SonoCode.Core.Models;
@@ -13,6 +14,7 @@ public partial class ScanViewModel : ObservableObject, IDisposable
     private readonly IAudioPlayer _audioPlayer;
     private readonly INeuralAudioEnhancer _audioEnhancer;
     private readonly INeuralAudioCodec _neuralCodec;
+    private readonly IAudioVaultService _audioVault;
 
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isLiveScanning;
@@ -33,12 +35,14 @@ public partial class ScanViewModel : ObservableObject, IDisposable
         SonoCodeEngine engine,
         IAudioPlayer audioPlayer,
         INeuralAudioEnhancer audioEnhancer,
-        INeuralAudioCodec neuralCodec)
+        INeuralAudioCodec neuralCodec,
+        IAudioVaultService audioVault)
     {
         _engine = engine;
         _audioPlayer = audioPlayer;
         _audioEnhancer = audioEnhancer;
         _neuralCodec = neuralCodec;
+        _audioVault = audioVault;
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
             MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
@@ -188,7 +192,8 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             return;
 
         var trimmed = qrText.TrimStart();
-        if (!trimmed.StartsWith(QrOpusCodec.QrPrefix, StringComparison.Ordinal)
+        if (!trimmed.StartsWith(CloudVaultCrypto.QrPrefix, StringComparison.Ordinal)
+            && !trimmed.StartsWith(QrOpusCodec.QrPrefix, StringComparison.Ordinal)
             && !trimmed.StartsWith(QrOpusCodec.SnacQrPrefix, StringComparison.Ordinal))
             return;
 
@@ -204,6 +209,37 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             IsError = false;
             HasResult = false;
             _audioPlayer.Stop();
+
+            // 0) Cloud Tattoo QR ("SC3:...") -> Zero-Knowledge AES-128 + Offline Cache / Firebase HD Audio!
+            if (qrText.StartsWith(CloudVaultCrypto.QrPrefix, StringComparison.Ordinal))
+            {
+                StatusMessage = "QR Tatuaje detectado. Recuperando audio original HD...";
+                var vaultRes = await _audioVault.ResolveQrAsync(qrText);
+                if (!vaultRes.Success || vaultRes.AudioBytes is null)
+                {
+                    IsError = true;
+                    StatusMessage = vaultRes.ErrorMessage ?? "No se pudo recuperar el audio HD.";
+                    return;
+                }
+
+                await _audioPlayer.LoadAsync(vaultRes.AudioBytes, vaultRes.Format);
+                HasResult = true;
+                DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero
+                    ? _audioPlayer.Duration
+                    : TimeSpan.FromMilliseconds(vaultRes.DurationMs));
+                PositionLabel = "00:00";
+                PlaybackProgress = 0;
+
+                ModeBadgeText = vaultRes.FromOfflineCache
+                    ? "AUDIO ORIGINAL HD (CACHÉ OFFLINE)"
+                    : "AUDIO ORIGINAL HD (FIREBASE → OFFLINE)";
+                ModeBadgeColor = Color.FromArgb("#10B981");
+                StatusMessage = vaultRes.FromOfflineCache
+                    ? "Audio original HD reproducido 100% offline desde la caché del dispositivo."
+                    : "Audio original HD descargado, descifrado y guardado en caché para uso offline.";
+                _audioPlayer.Play();
+                return;
+            }
 
             // 1) SNAC 24kHz Neural AI QR ("SC2:...")
             if (QrOpusCodec.TryExtractSnacBytes(qrText, out var snacBytes) && snacBytes is not null)
@@ -312,6 +348,35 @@ public partial class ScanViewModel : ObservableObject, IDisposable
             StatusMessage = "Decodificando Tarjeta SonoCode...";
 
             ScannedImage = ImageSource.FromStream(() => new MemoryStream(imageBytes));
+
+            // Check if uploaded screenshot/photo contains a Cloud Tattoo QR ("SC3:...") first
+            var rawQr = await Task.Run(() =>
+            {
+                using var bmp = ImagePreprocessor.DecodeOrientedAndScaled(imageBytes);
+                return bmp is not null && QrOpusCodec.TryReadRawQrText(bmp, out var txt) ? txt : null;
+            });
+
+            if (!string.IsNullOrWhiteSpace(rawQr) && rawQr.StartsWith(CloudVaultCrypto.QrPrefix, StringComparison.Ordinal))
+            {
+                var vaultRes = await _audioVault.ResolveQrAsync(rawQr);
+                if (vaultRes.Success && vaultRes.AudioBytes is not null)
+                {
+                    await _audioPlayer.LoadAsync(vaultRes.AudioBytes, vaultRes.Format);
+                    HasResult = true;
+                    DurationLabel = FormatTime(_audioPlayer.Duration > TimeSpan.Zero
+                        ? _audioPlayer.Duration
+                        : TimeSpan.FromMilliseconds(vaultRes.DurationMs));
+                    PositionLabel = "00:00";
+                    PlaybackProgress = 0;
+                    ModeBadgeText = vaultRes.FromOfflineCache
+                        ? "AUDIO ORIGINAL HD (CACHÉ OFFLINE)"
+                        : "AUDIO ORIGINAL HD (FIREBASE → OFFLINE)";
+                    ModeBadgeColor = Color.FromArgb("#10B981");
+                    StatusMessage = "Audio original HD recuperado y descifrado del QR Tatuaje.";
+                    _audioPlayer.Play();
+                    return;
+                }
+            }
 
             var decodeResult = await Task.Run(() => _engine.DecodeImage(imageBytes));
             if (!decodeResult.Success || decodeResult.AudioBytes is null)

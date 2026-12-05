@@ -14,40 +14,45 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     private readonly IGallerySaver _gallerySaver;
     private readonly IUserNotifier _userNotifier;
     private readonly INeuralAudioCodec _neuralCodec;
+    private readonly IAudioVaultService _audioVault;
     private readonly SonoCodeEngine _engine;
 
     private ProcessedAudio? _currentAudio;
     private byte[]? _currentCardPng;
     private byte[]? _cachedLogoBytes;
+    private string? _cachedCloudQrText;
+    private string? _cachedCloudStatus;
 
-    // Pending file for trimming (> 12s)
+    // Pending file for trimming (> 60s)
     private string? _pendingTrimFilePath;
     private string? _pendingTrimFileName;
 
     [ObservableProperty] private string _cardTitle = string.Empty;
     [ObservableProperty] private CardTheme _selectedTheme = CardTheme.TattooStencil;
-    [ObservableProperty] private CodeVisualStyle _selectedVisualStyle = CodeVisualStyle.TattooWave;
+    [ObservableProperty] private CodeVisualStyle _selectedVisualStyle = CodeVisualStyle.CloudTattooQr;
     [ObservableProperty] private ImageSource? _cardPreview;
     [ObservableProperty] private bool _hasCard;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isRecording;
+    [ObservableProperty] private bool _isFirebaseConfigured;
+    [ObservableProperty] private string _firebaseStatusText = string.Empty;
     [ObservableProperty] private bool _isNeuralAiReady;
     [ObservableProperty] private string _neuralAiStatusText = string.Empty;
-    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 00:12";
+    [ObservableProperty] private string _recordingElapsedLabel = "00:00 / 01:00";
     [ObservableProperty] private double _recordingProgress;
 
-    // Trim state (> 12s audio)
+    // Trim state (> 60s audio)
     [ObservableProperty] private bool _isTrimming;
-    [ObservableProperty] private double _trimTotalSeconds = 30;
-    [ObservableProperty] private double _trimMaxStartSeconds = 28;
+    [ObservableProperty] private double _trimTotalSeconds = 120;
+    [ObservableProperty] private double _trimMaxStartSeconds = 115;
     [ObservableProperty] private double _trimStartSeconds;
-    [ObservableProperty] private double _trimMaxDurationSeconds = 12;
-    [ObservableProperty] private double _trimDurationSeconds = 12;
+    [ObservableProperty] private double _trimMaxDurationSeconds = 60;
+    [ObservableProperty] private double _trimDurationSeconds = 60;
     [ObservableProperty] private string _trimSummaryLabel = string.Empty;
     [ObservableProperty] private string _trimStartLabel = "00:00";
-    [ObservableProperty] private string _trimDurationLabel = "12 s";
+    [ObservableProperty] private string _trimDurationLabel = "60 s";
 
-    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 12 segundos para crear tu código sonoro tatuable.";
+    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 60 segundos para crear un QR tatuable 29×29 con audio original HD.";
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _durationLabel = "00:00";
@@ -64,6 +69,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         IGallerySaver gallerySaver,
         IUserNotifier userNotifier,
         INeuralAudioCodec neuralCodec,
+        IAudioVaultService audioVault,
         SonoCodeEngine engine)
     {
         _audioProcessor = audioProcessor;
@@ -72,10 +78,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _gallerySaver = gallerySaver;
         _userNotifier = userNotifier;
         _neuralCodec = neuralCodec;
+        _audioVault = audioVault;
         _engine = engine;
 
         IsNeuralAiReady = _neuralCodec.IsReady;
         NeuralAiStatusText = _neuralCodec.StatusLabel;
+        RefreshFirebaseStatus();
 
         _audioPlayer.PlayingStateChanged += (_, playing) =>
             MainThread.BeginInvokeOnMainThread(() => IsPlaying = playing);
@@ -104,7 +112,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 var clamped = elapsed.TotalMilliseconds > SonoCodeConstants.MaxDurationMs
                     ? TimeSpan.FromMilliseconds(SonoCodeConstants.MaxDurationMs)
                     : elapsed;
-                RecordingElapsedLabel = $"{FormatTime(clamped)} / 00:12";
+                RecordingElapsedLabel = $"{FormatTime(clamped)} / 01:00";
                 RecordingProgress = Math.Clamp(clamped.TotalMilliseconds / SonoCodeConstants.MaxDurationMs, 0, 1);
             });
 
@@ -170,7 +178,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
             var result = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = "Selecciona un audio (si dura más de 12 s podrás recortarlo)",
+                PickerTitle = "Selecciona un audio (si dura más de 60 s podrás recortarlo)",
                 FileTypes = audioFileType
             });
 
@@ -216,7 +224,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
                 await _audioPlayer.LoadFileAsync(tempInput);
                 HasCard = false;
                 IsTrimming = true;
-                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 12 s quieres usar.";
+                StatusMessage = $"Este audio dura {FormatTime(TimeSpan.FromMilliseconds(durationMs))}. Elige qué fragmento de hasta 60 s quieres usar.";
                 return;
             }
 
@@ -324,12 +332,12 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             IsTrimming = false;
             CleanupPendingTrimFile();
             IsError = false;
-            RecordingElapsedLabel = "00:00 / 00:12";
+            RecordingElapsedLabel = "00:00 / 01:00";
             RecordingProgress = 0;
 
             await _audioRecorder.StartRecordingAsync();
             IsRecording = true;
-            StatusMessage = "Grabando audio (máximo 12 segundos)...";
+            StatusMessage = "Grabando audio (máximo 60 segundos)...";
         }
         catch (Exception ex)
         {
@@ -371,7 +379,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         _audioRecorder.CancelRecording();
         IsRecording = false;
         RecordingProgress = 0;
-        RecordingElapsedLabel = "00:00 / 00:12";
+        RecordingElapsedLabel = "00:00 / 01:00";
         IsError = false;
         StatusMessage = "Grabación cancelada.";
     }
@@ -408,6 +416,8 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     {
         var processed = await _audioProcessor.ProcessAudioFileAsync(filePath, displayName, trimStartMs, trimEndMs);
         _currentAudio = processed;
+        _cachedCloudQrText = null;
+        _cachedCloudStatus = null;
         CardTitle = processed.SuggestedTitle;
         DurationLabel = FormatTime(TimeSpan.FromMilliseconds(processed.DurationMs));
         PositionLabel = "00:00";
@@ -416,7 +426,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         await _audioPlayer.LoadAsync(processed.CompressedAudioBytes, processed.Format);
         await RegenerateCardAsync();
 
-        StatusMessage = "Diseño listo. Puedes guardarlo en tu galería o cambiar de estilo.";
+        StatusMessage = _cachedCloudStatus ?? "Diseño listo. Puedes guardarlo en tu galería o cambiar de estilo.";
     }
 
     [RelayCommand]
@@ -427,11 +437,50 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task ConfigureFirebaseAsync()
+    {
+        var page = Application.Current?.Windows.FirstOrDefault()?.Page;
+        if (page is null) return;
+
+        var result = await page.DisplayPromptAsync(
+            "Firebase Storage Bucket",
+            "Ingresa el bucket de tu proyecto Firebase (ej: mi-app.firebasestorage.app). Tu audio siempre se sube cifrado con AES-128:",
+            accept: "Guardar",
+            cancel: "Cancelar",
+            placeholder: "mi-proyecto.firebasestorage.app",
+            initialValue: _audioVault.StorageBucket);
+
+        if (result is null) return;
+
+        _audioVault.SetStorageBucket(result);
+        RefreshFirebaseStatus();
+
+        if (_currentAudio is not null && SelectedVisualStyle == CodeVisualStyle.CloudTattooQr)
+        {
+            _cachedCloudQrText = null;
+            await RegenerateCardAsync();
+            if (!string.IsNullOrWhiteSpace(_cachedCloudStatus))
+                StatusMessage = _cachedCloudStatus;
+        }
+    }
+
+    private void RefreshFirebaseStatus()
+    {
+        IsFirebaseConfigured = _audioVault.IsCloudConfigured;
+        FirebaseStatusText = IsFirebaseConfigured
+            ? $"Firebase activo: {_audioVault.StorageBucket} (AES-128 + caché offline)"
+            : "Bóveda local offline activa • Configura Firebase para escanear desde otros celulares";
+    }
+
+    [RelayCommand]
     private void SelectVisualStyle(string styleName)
     {
-        SelectedVisualStyle = styleName == "HighFidelityQr"
-            ? CodeVisualStyle.HighFidelityQr
-            : CodeVisualStyle.TattooWave;
+        SelectedVisualStyle = styleName switch
+        {
+            "CloudTattooQr" => CodeVisualStyle.CloudTattooQr,
+            "HighFidelityQr" => CodeVisualStyle.HighFidelityQr,
+            _ => CodeVisualStyle.TattooWave
+        };
     }
 
     [RelayCommand]
@@ -558,8 +607,23 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var visualStyle = SelectedVisualStyle;
         var audio = _currentAudio;
 
+        string? cloudQrText = null;
         byte[]? snacPayload = null;
-        if (visualStyle == CodeVisualStyle.HighFidelityQr && _neuralCodec.IsReady)
+
+        if (visualStyle == CodeVisualStyle.CloudTattooQr)
+        {
+            if (string.IsNullOrWhiteSpace(_cachedCloudQrText))
+            {
+                var vaultRes = await _audioVault.SaveAndUploadEncryptedAsync(
+                    audio.CompressedAudioBytes,
+                    audio.Format,
+                    audio.DurationMs);
+                _cachedCloudQrText = vaultRes.QrText;
+                _cachedCloudStatus = vaultRes.StatusNote;
+            }
+            cloudQrText = _cachedCloudQrText;
+        }
+        else if (visualStyle == CodeVisualStyle.HighFidelityQr && _neuralCodec.IsReady)
         {
             try
             {
@@ -571,12 +635,14 @@ public partial class CreateViewModel : ObservableObject, IDisposable
             }
         }
 
-        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload, visualStyle));
+        var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload, visualStyle, cloudQrText));
         _currentCardPng = pngBytes;
         HasCard = true;
-        var codecLabel = visualStyle == CodeVisualStyle.TattooWave
-            ? "Onda Tatuable (Sin QR)"
-            : snacPayload is { Length: > 0 } ? "QR + IA SNAC 24kHz" : "QR + Opus HD";
+        var codecLabel = visualStyle == CodeVisualStyle.CloudTattooQr
+            ? "QR Tatuaje 29×29 • Audio HD"
+            : visualStyle == CodeVisualStyle.TattooWave
+                ? "Onda Sin QR"
+                : snacPayload is { Length: > 0 } ? "QR Sin Nube (SNAC)" : "QR Sin Nube (Opus)";
         var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta HD";
         CardSizeInfo = $"{styleLabel} • {codecLabel} • {pngBytes.Length / 1024.0:0.0} KB";
         CardPreview = ImageSource.FromStream(() => new MemoryStream(pngBytes));

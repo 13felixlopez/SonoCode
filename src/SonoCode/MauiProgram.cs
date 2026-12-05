@@ -29,6 +29,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IUserNotifier, AndroidUserNotifier>();
         builder.Services.AddSingleton<INeuralAudioEnhancer, OnnxAudioEnhancer>();
         builder.Services.AddSingleton<INeuralAudioCodec, SnacOnnxAudioCodec>();
+        builder.Services.AddSingleton<IAudioVaultService, FirebaseAudioVaultService>();
 
         // ViewModels & Pages
         builder.Services.AddTransient<CreateViewModel>();

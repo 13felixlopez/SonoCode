@@ -2,8 +2,8 @@ namespace SonoCode.Core.Models;
 
 public static class SonoCodeConstants
 {
-    public const int MaxDurationMs = 12_000;
-    public const int MaxDurationSeconds = 12;
+    public const int MaxDurationMs = 60_000;
+    public const int MaxDurationSeconds = 60;
 
     public const string PngChunkType = "sNDa";
     public static readonly byte[] MagicBytes = [(byte)'S', (byte)'C', (byte)'O', (byte)'D'];

@@ -13,7 +13,8 @@ public sealed class SonoCodeEngine
         CardTheme theme = CardTheme.Midnight,
         byte[]? logoPngBytes = null,
         byte[]? snacNeuralPayload = null,
-        CodeVisualStyle visualStyle = CodeVisualStyle.TattooWave)
+        CodeVisualStyle visualStyle = CodeVisualStyle.TattooWave,
+        string? cloudQrText = null)
     {
         ArgumentNullException.ThrowIfNull(audio);
 
@@ -29,8 +30,14 @@ public sealed class SonoCodeEngine
         byte[]? waveCodePayload = null;
         byte[]? opusPayload = null;
         byte[]? effectiveSnac = null;
+        string? effectiveCloudQr = null;
 
-        if (visualStyle == CodeVisualStyle.TattooWave)
+        if (visualStyle == CodeVisualStyle.CloudTattooQr && !string.IsNullOrWhiteSpace(cloudQrText))
+        {
+            // Tiny 29x29 ECC-H (30%) tattooable QR carrying AES-128 key + Firebase Vault ID
+            effectiveCloudQr = cloudQrText;
+        }
+        else if (visualStyle == CodeVisualStyle.TattooWave)
         {
             // Minimalist 3-line pure-ink soundwave (ZERO QR squares, 180 simple strokes)
             waveCodePayload = LpcAudioCodec.Encode(
@@ -60,7 +67,8 @@ public sealed class SonoCodeEngine
             lpcPayload: null,
             opusPayload: opusPayload,
             snacNeuralPayload: effectiveSnac,
-            waveCodePayload: waveCodePayload);
+            waveCodePayload: waveCodePayload,
+            cloudQrText: effectiveCloudQr);
         var payload = new AudioPayload(audio.Format, audio.DurationMs, audio.CompressedAudioBytes);
 
         return PngAudioCodec.Embed(cardPng, payload);

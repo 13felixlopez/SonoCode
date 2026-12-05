@@ -70,3 +70,34 @@ public interface INeuralAudioCodec : IDisposable
     Task<byte[]?> EncodeToSnacBytesAsync(float[] pcmMono, int sampleRate, int durationMs, CancellationToken cancellationToken = default);
     Task<(byte[]? WavBytes, int DurationMs)> DecodeSnacBytesToWavAsync(byte[] snacBytes, CancellationToken cancellationToken = default);
 }
+
+public sealed record VaultSaveResult(
+    string QrText,
+    string IdHex,
+    bool UploadedToCloud,
+    string StatusNote);
+
+public sealed record VaultFetchResult(
+    bool Success,
+    AudioFormat Format,
+    int DurationMs,
+    byte[]? AudioBytes,
+    bool FromOfflineCache,
+    string? ErrorMessage = null);
+
+public interface IAudioVaultService
+{
+    string StorageBucket { get; }
+    bool IsCloudConfigured { get; }
+    void SetStorageBucket(string bucket);
+
+    Task<VaultSaveResult> SaveAndUploadEncryptedAsync(
+        byte[] audioBytes,
+        AudioFormat format,
+        int durationMs,
+        CancellationToken cancellationToken = default);
+
+    Task<VaultFetchResult> ResolveQrAsync(
+        string qrText,
+        CancellationToken cancellationToken = default);
+}

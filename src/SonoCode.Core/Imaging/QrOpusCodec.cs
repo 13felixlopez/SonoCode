@@ -149,6 +149,17 @@ public static class QrOpusCodec
     }
 
     /// <summary>
+    /// Draws a tiny, ultra-clean 29x29 ECC-H (30% damage tolerance) ISO QR code for Cloud Vault ("SC3:...")
+    /// with large, smooth rounded capsules — ideal for tattooing and instant ~30 ms ML Kit scanning.
+    /// </summary>
+    public static void DrawRawQrText(SKCanvas canvas, string qrText, SKRect targetRect, QRCodeGenerator.ECCLevel eccLevel = QRCodeGenerator.ECCLevel.H)
+    {
+        using var generator = new QRCodeGenerator();
+        using var qrData = generator.CreateQrCode(qrText, eccLevel);
+        DrawQrData(canvas, qrData, targetRect);
+    }
+
+    /// <summary>
     /// Draws a standard ISO QR code carrying either a SNAC 24kHz neural payload ("SC2:...")
     /// or an Opus payload ("SC1:...") using smooth, tattoo-friendly rounded capsules.
     /// </summary>
@@ -162,6 +173,11 @@ public static class QrOpusCodec
 
         using var generator = new QRCodeGenerator();
         using var qrData = generator.CreateQrCode(qrText, eccLevel);
+        DrawQrData(canvas, qrData, targetRect);
+    }
+
+    private static void DrawQrData(SKCanvas canvas, QRCodeData qrData, SKRect targetRect)
+    {
 
         var matrix = qrData.ModuleMatrix;
         int totalSize = matrix.Count;

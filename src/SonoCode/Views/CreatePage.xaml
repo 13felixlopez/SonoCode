@@ -13,28 +13,27 @@
             <!-- Standardized Branded Header -->
             <controls:SonoHeaderView
                 SectionBadge="ESTUDIO"
-                Subtitle="Sube o graba un audio de hasta 12 segundos para crear tu código sonoro tatuable." />
+                Subtitle="Sube o graba hasta 60 segundos para crear tu QR tatuable 29×29 con audio original HD." />
 
-            <!-- Neural AI SNAC 24kHz Status / One-Time Download Banner -->
+            <!-- Firebase Cloud Vault + Offline Cache Status Banner -->
             <Border BackgroundColor="{StaticResource BgCard}"
                     Stroke="{StaticResource BorderSubtle}"
                     StrokeThickness="1"
                     StrokeShape="RoundRectangle 12"
                     Padding="12,10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalOptions="Center">
-                    <Label Text="{Binding NeuralAiStatusText}"
+                    <Label Text="{Binding FirebaseStatusText}"
                            FontSize="12"
                            TextColor="{StaticResource TextSecondary}"
                            LineBreakMode="WordWrap"
                            VerticalOptions="Center" />
                     <Button Grid.Column="1"
-                            Text="Activar IA"
+                            Text="Firebase"
                             Style="{StaticResource SecondaryButton}"
                             Padding="12,6"
                             FontSize="12"
-                            IsVisible="{Binding IsNeuralAiReady, Converter={StaticResource InvertedBoolConverter}}"
                             IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                            Command="{Binding ActivateNeuralAiCommand}" />
+                            Command="{Binding ConfigureFirebaseCommand}" />
                 </Grid>
             </Border>
 
@@ -46,13 +45,13 @@
                         Style="{StaticResource PrimaryButton}"
                         Command="{Binding PickAudioCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 12 segundos" />
+                        SemanticProperties.Description="Seleccionar archivo de audio de hasta 60 segundos" />
                 <Button Grid.Column="1"
                         Text="Grabar audio"
                         Style="{StaticResource SecondaryButton}"
                         Command="{Binding StartRecordingCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                        SemanticProperties.Description="Grabar audio con el micrófono hasta 12 segundos" />
+                        SemanticProperties.Description="Grabar audio con el micrófono hasta 60 segundos" />
             </Grid>
 
             <!-- Live Recording Panel (shown only while recording) -->
@@ -124,7 +123,7 @@
                 </Grid>
             </Border>
 
-            <!-- Interactive Trim Panel (shown when uploaded audio > 12s) -->
+            <!-- Interactive Trim Panel (shown when uploaded audio > 60s) -->
             <Border IsVisible="{Binding IsTrimming}"
                     BackgroundColor="{StaticResource BgCard}"
                     Stroke="{StaticResource AccentCyan}"
@@ -132,7 +131,7 @@
                     StrokeShape="RoundRectangle 16"
                     Padding="14">
                 <VerticalStackLayout Spacing="12">
-                    <Label Text="RECORTAR AUDIO (MÁX. 12 SEG)"
+                    <Label Text="RECORTAR AUDIO (MÁX. 60 SEG)"
                            FontSize="12"
                            FontAttributes="Bold"
                            CharacterSpacing="0.8"
@@ -300,14 +299,14 @@
                            TextColor="{StaticResource TextSecondary}" />
 
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                        <Button Text="Onda Tatuable"
+                        <Button Text="QR Tatuaje 29×29 (HD)"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#FFFFFF"
                                 TextColor="#0A0A0A"
                                 Command="{Binding SelectVisualStyleCommand}"
-                                CommandParameter="TattooWave" />
+                                CommandParameter="CloudTattooQr" />
                         <Button Grid.Column="1"
-                                Text="QR Alta Fidelidad"
+                                Text="QR Sin Nube (Opus)"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#162138"
                                 TextColor="#22D3EE"

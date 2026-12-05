@@ -15,8 +15,9 @@ public enum CardTheme
 
 public enum CodeVisualStyle
 {
-    TattooWave = 0,      // Minimalist 3-line vertical bar wave (ZERO QR squares, easiest to tattoo)
-    HighFidelityQr = 1   // Standard ISO QR with Opus / SNAC 24kHz AI (highest audio clarity)
+    CloudTattooQr = 0,   // Tiny 29x29 ECC-H (30%) tattooable QR + Firebase HD Audio + Offline Cache
+    HighFidelityQr = 1,  // 100% Serverless QR with Opus / SNAC 24kHz AI
+    TattooWave = 2       // Minimalist 3-line vertical bar wave (ZERO QR squares)
 }
 
 public sealed record SpectralData(
