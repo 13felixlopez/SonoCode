@@ -230,13 +230,9 @@ public partial class ScanViewModel : ObservableObject, IDisposable
                 PositionLabel = "00:00";
                 PlaybackProgress = 0;
 
-                ModeBadgeText = vaultRes.FromOfflineCache
-                    ? "AUDIO ORIGINAL HD (CACHÉ OFFLINE)"
-                    : "AUDIO ORIGINAL HD (SUPABASE → OFFLINE)";
+                ModeBadgeText = "AUDIO ORIGINAL HD";
                 ModeBadgeColor = Color.FromArgb("#10B981");
-                StatusMessage = vaultRes.FromOfflineCache
-                    ? "Audio original HD reproducido 100% offline desde la caché del dispositivo."
-                    : "Audio original HD descargado, descifrado y guardado en caché para uso offline.";
+                StatusMessage = "Audio listo para reproducir.";
                 _audioPlayer.Play();
                 return;
             }
@@ -368,11 +364,9 @@ public partial class ScanViewModel : ObservableObject, IDisposable
                         : TimeSpan.FromMilliseconds(vaultRes.DurationMs));
                     PositionLabel = "00:00";
                     PlaybackProgress = 0;
-                    ModeBadgeText = vaultRes.FromOfflineCache
-                        ? "AUDIO ORIGINAL HD (CACHÉ OFFLINE)"
-                        : "AUDIO ORIGINAL HD (FIREBASE → OFFLINE)";
+                    ModeBadgeText = "AUDIO ORIGINAL HD";
                     ModeBadgeColor = Color.FromArgb("#10B981");
-                    StatusMessage = "Audio original HD recuperado y descifrado del QR Tatuaje.";
+                    StatusMessage = "Audio listo para reproducir.";
                     _audioPlayer.Play();
                     return;
                 }

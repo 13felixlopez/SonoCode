@@ -57,30 +57,36 @@ public sealed class SupabaseAudioVaultService : IAudioVaultService
             audioBytes, format, durationMs,
             out string idHex, out _, out string qrText);
 
-        // 2) Always save to local offline vault immediately
+        bool uploaded = await CommitEncryptedBlobAsync(idHex, encryptedBlob, cancellationToken);
+        return new VaultSaveResult(
+            qrText,
+            idHex,
+            UploadedToCloud: uploaded,
+            StatusNote: uploaded
+                ? "Audio sincronizado y listo para escanear en cualquier dispositivo."
+                : "Audio guardado localmente en este dispositivo.");
+    }
+
+    public async Task<bool> CommitEncryptedBlobAsync(
+        string idHex,
+        byte[] encryptedBlob,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(idHex) || encryptedBlob is null || encryptedBlob.Length == 0)
+            return false;
+
+        // 1) Always save to local offline vault immediately
         var localPath = GetLocalPath(idHex);
         await File.WriteAllBytesAsync(localPath, encryptedBlob, cancellationToken);
 
-        // 3) Upload encrypted blob to Supabase Storage if configured and online
+        // 2) Upload encrypted blob to cloud storage if configured and online
         var url = ProjectUrl;
         var key = AnonKey;
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(key))
-        {
-            return new VaultSaveResult(
-                qrText,
-                idHex,
-                UploadedToCloud: false,
-                StatusNote: "Guardado en bóveda local offline. Configura Supabase (gratis, sin tarjeta) para compartir con otros celulares.");
-        }
+            return false;
 
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
-        {
-            return new VaultSaveResult(
-                qrText,
-                idHex,
-                UploadedToCloud: false,
-                StatusNote: "Sin internet: guardado en bóveda local offline (funciona ya en este teléfono).");
-        }
+            return false;
 
         try
         {
@@ -93,28 +99,11 @@ public sealed class SupabaseAudioVaultService : IAudioVaultService
             req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
             using var resp = await _http.SendAsync(req, cancellationToken);
-            if (resp.IsSuccessStatusCode)
-            {
-                return new VaultSaveResult(
-                    qrText,
-                    idHex,
-                    UploadedToCloud: true,
-                    StatusNote: "Audio HD cifrado y sincronizado en Supabase + caché local offline.");
-            }
-
-            return new VaultSaveResult(
-                qrText,
-                idHex,
-                UploadedToCloud: false,
-                StatusNote: $"Guardado en bóveda local (Supabase respondió {(int)resp.StatusCode} — verifica bucket '{BucketName}' y políticas).");
+            return resp.IsSuccessStatusCode;
         }
-        catch (Exception ex)
+        catch
         {
-            return new VaultSaveResult(
-                qrText,
-                idHex,
-                UploadedToCloud: false,
-                StatusNote: $"Guardado en bóveda local (error de red Supabase: {ex.Message}).");
+            return false;
         }
     }
 
@@ -135,20 +124,20 @@ public sealed class SupabaseAudioVaultService : IAudioVaultService
             }
         }
 
-        // 2) Not in local cache yet -> download once from Supabase Storage and cache locally
+        // 2) Not in local cache yet -> download once and cache locally
         var url = ProjectUrl;
         if (string.IsNullOrWhiteSpace(url))
         {
             return new VaultFetchResult(
                 false, AudioFormat.Unknown, 0, null, false,
-                "Este tatuaje no está en caché local y falta configurar Supabase en la pestaña Crear.");
+                "Este código aún no está disponible en este dispositivo.");
         }
 
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
         {
             return new VaultFetchResult(
                 false, AudioFormat.Unknown, 0, null, false,
-                "Primera lectura de este tatuaje: conéctate a internet una vez para descargarlo en caché offline.");
+                "Conéctate a internet la primera vez que escanees este código; luego funcionará sin conexión.");
         }
 
         try
@@ -159,23 +148,23 @@ public sealed class SupabaseAudioVaultService : IAudioVaultService
             {
                 return new VaultFetchResult(
                     false, AudioFormat.Unknown, 0, null, false,
-                    $"No se encontró el audio en Supabase (HTTP {(int)resp.StatusCode}).");
+                    "No se encontró el audio de este código. Asegúrate de haberlo guardado o compartido antes.");
             }
 
             var remoteBlob = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
             if (!CloudVaultCrypto.TryDecryptAudio(remoteBlob, aesKey, out var fmt, out int durMs, out var audioBytes)
                 || audioBytes is null)
             {
-                return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, "El archivo descargado no coincide con la clave del tatuaje.");
+                return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, "No se pudo abrir el audio de este código.");
             }
 
             // Cache encrypted blob locally so all future scans work 100% offline!
             await File.WriteAllBytesAsync(localPath, remoteBlob, cancellationToken);
             return new VaultFetchResult(true, fmt, durMs, audioBytes, FromOfflineCache: false);
         }
-        catch (Exception ex)
+        catch
         {
-            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, $"Error al descargar desde Supabase: {ex.Message}");
+            return new VaultFetchResult(false, AudioFormat.Unknown, 0, null, false, "No se pudo descargar el audio. Revisa tu conexión e intenta de nuevo.");
         }
     }
 

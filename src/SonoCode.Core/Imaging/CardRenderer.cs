@@ -182,12 +182,8 @@ public static class CardRenderer
 
         // Footer
         string footerLabel = !string.IsNullOrWhiteSpace(cloudQrText)
-            ? "SONOCODE  •  QR TATUABLE 29x29 • AUDIO ORIGINAL HD CIFRADO"
-            : waveCodePayload is { Length: > 0 }
-                ? "SONOCODE  •  ONDA TATUABLE SIN QR 100% OFFLINE"
-                : snacNeuralPayload is { Length: > 0 }
-                    ? "SONOCODE  •  IA NEURAL SNAC 24KHZ EN QR 100% OFFLINE"
-                    : "SONOCODE  •  AUDIO OPUS HD EN QR 100% OFFLINE";
+            ? "SONOCODE  •  ESCANEA PARA ESCUCHAR"
+            : "SONOCODE  •  ESCANEA PARA ESCUCHAR OFFLINE";
         using var footerFont = new SKFont(SKTypeface.Default, 20f);
         using var footerPaint = new SKPaint { Color = palette.TextMuted, IsAntialias = true };
         {

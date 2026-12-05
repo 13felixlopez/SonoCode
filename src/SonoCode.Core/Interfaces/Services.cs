@@ -98,6 +98,11 @@ public interface IAudioVaultService
         int durationMs,
         CancellationToken cancellationToken = default);
 
+    Task<bool> CommitEncryptedBlobAsync(
+        string idHex,
+        byte[] encryptedBlob,
+        CancellationToken cancellationToken = default);
+
     Task<VaultFetchResult> ResolveQrAsync(
         string qrText,
         CancellationToken cancellationToken = default);

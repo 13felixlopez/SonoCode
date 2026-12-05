@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SonoCode.Core;
+using SonoCode.Core.Audio;
 using SonoCode.Core.Interfaces;
 using SonoCode.Core.Models;
 
@@ -21,7 +22,9 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     private byte[]? _currentCardPng;
     private byte[]? _cachedLogoBytes;
     private string? _cachedCloudQrText;
-    private string? _cachedCloudStatus;
+    private string? _pendingVaultIdHex;
+    private byte[]? _pendingEncryptedBlob;
+    private bool _isCurrentCloudSynced;
 
     // Pending file for trimming (> 60s)
     private string? _pendingTrimFilePath;
@@ -52,7 +55,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _trimStartLabel = "00:00";
     [ObservableProperty] private string _trimDurationLabel = "60 s";
 
-    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 60 segundos para crear un QR tatuable 29×29 con audio original HD.";
+    [ObservableProperty] private string _statusMessage = "Sube un audio o graba hasta 60 segundos para crear tu código sonoro.";
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private string _durationLabel = "00:00";
@@ -417,7 +420,9 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var processed = await _audioProcessor.ProcessAudioFileAsync(filePath, displayName, trimStartMs, trimEndMs);
         _currentAudio = processed;
         _cachedCloudQrText = null;
-        _cachedCloudStatus = null;
+        _pendingVaultIdHex = null;
+        _pendingEncryptedBlob = null;
+        _isCurrentCloudSynced = false;
         CardTitle = processed.SuggestedTitle;
         DurationLabel = FormatTime(TimeSpan.FromMilliseconds(processed.DurationMs));
         PositionLabel = "00:00";
@@ -426,7 +431,7 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         await _audioPlayer.LoadAsync(processed.CompressedAudioBytes, processed.Format);
         await RegenerateCardAsync();
 
-        StatusMessage = _cachedCloudStatus ?? "Diseño listo. Puedes guardarlo en tu galería o cambiar de estilo.";
+        StatusMessage = "Diseño listo. Toca Guardar PNG o Compartir para activarlo y usarlo.";
     }
 
     [RelayCommand]
@@ -468,18 +473,17 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         if (_currentAudio is not null && SelectedVisualStyle == CodeVisualStyle.CloudTattooQr)
         {
             _cachedCloudQrText = null;
+            _pendingVaultIdHex = null;
+            _pendingEncryptedBlob = null;
+            _isCurrentCloudSynced = false;
             await RegenerateCardAsync();
-            if (!string.IsNullOrWhiteSpace(_cachedCloudStatus))
-                StatusMessage = _cachedCloudStatus;
         }
     }
 
     private void RefreshFirebaseStatus()
     {
         IsFirebaseConfigured = _audioVault.IsCloudConfigured;
-        FirebaseStatusText = IsFirebaseConfigured
-            ? "Supabase activo (gratis • AES-128 + caché offline)"
-            : "Bóveda local offline • Configura Supabase (gratis, sin tarjeta) para otros celulares";
+        FirebaseStatusText = string.Empty;
     }
 
     [RelayCommand]
@@ -524,11 +528,15 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         {
             IsBusy = true;
             IsError = false;
+            StatusMessage = "Activando código y guardando en galería...";
+
+            await EnsureCurrentCloudCommittedAsync();
+
             var safeTitle = SanitizeFileName(string.IsNullOrWhiteSpace(CardTitle) ? "SonoCode" : CardTitle);
             var fileName = $"SonoCode_{safeTitle}_{DateTime.Now:yyyyMMdd_HHmmss}.png";
             var savedPath = await _gallerySaver.SavePngToGalleryAsync(_currentCardPng, fileName);
 
-            StatusMessage = $"¡Imagen guardada con éxito en {savedPath}!";
+            StatusMessage = $"¡Diseño guardado con éxito en {savedPath}!";
             _userNotifier.ShowNotification($"Imagen guardada en {savedPath}");
         }
         catch (Exception ex)
@@ -550,21 +558,47 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
         try
         {
+            IsBusy = true;
+            IsError = false;
+            StatusMessage = "Preparando código para compartir...";
+
+            await EnsureCurrentCloudCommittedAsync();
+
             var safeTitle = SanitizeFileName(string.IsNullOrWhiteSpace(CardTitle) ? "SonoCode" : CardTitle);
             var sharePath = Path.Combine(FileSystem.CacheDirectory, $"SonoCode_{safeTitle}.png");
             await File.WriteAllBytesAsync(sharePath, _currentCardPng);
 
             await Share.Default.RequestAsync(new ShareFileRequest
             {
-                Title = "Compartir Tarjeta SonoCode (envíala como archivo para conservar audio HD)",
+                Title = "Compartir SonoCode",
                 File = new ShareFile(sharePath, "image/png")
             });
+
+            StatusMessage = "Código listo y compartido.";
         }
         catch (Exception ex)
         {
             IsError = true;
             StatusMessage = $"No se pudo compartir: {ex.Message}";
         }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task EnsureCurrentCloudCommittedAsync()
+    {
+        if (SelectedVisualStyle != CodeVisualStyle.CloudTattooQr
+            || _isCurrentCloudSynced
+            || string.IsNullOrWhiteSpace(_pendingVaultIdHex)
+            || _pendingEncryptedBlob is null)
+        {
+            return;
+        }
+
+        await _audioVault.CommitEncryptedBlobAsync(_pendingVaultIdHex, _pendingEncryptedBlob);
+        _isCurrentCloudSynced = true;
     }
 
     [RelayCommand]
@@ -622,14 +656,19 @@ public partial class CreateViewModel : ObservableObject, IDisposable
 
         if (visualStyle == CodeVisualStyle.CloudTattooQr)
         {
+            // Encrypt in memory only — do NOT upload until the user taps Save or Share!
             if (string.IsNullOrWhiteSpace(_cachedCloudQrText))
             {
-                var vaultRes = await _audioVault.SaveAndUploadEncryptedAsync(
+                _pendingEncryptedBlob = CloudVaultCrypto.EncryptAudio(
                     audio.CompressedAudioBytes,
                     audio.Format,
-                    audio.DurationMs);
-                _cachedCloudQrText = vaultRes.QrText;
-                _cachedCloudStatus = vaultRes.StatusNote;
+                    audio.DurationMs,
+                    out var idHex,
+                    out _,
+                    out var qrText);
+                _pendingVaultIdHex = idHex;
+                _cachedCloudQrText = qrText;
+                _isCurrentCloudSynced = false;
             }
             cloudQrText = _cachedCloudQrText;
         }
@@ -648,13 +687,8 @@ public partial class CreateViewModel : ObservableObject, IDisposable
         var pngBytes = await Task.Run(() => _engine.EncodeCard(audio, title, theme, logo, snacPayload, visualStyle, cloudQrText));
         _currentCardPng = pngBytes;
         HasCard = true;
-        var codecLabel = visualStyle == CodeVisualStyle.CloudTattooQr
-            ? "QR Tatuaje 29×29 • Audio HD"
-            : visualStyle == CodeVisualStyle.TattooWave
-                ? "Onda Sin QR"
-                : snacPayload is { Length: > 0 } ? "QR Sin Nube (SNAC)" : "QR Sin Nube (Opus)";
-        var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta HD";
-        CardSizeInfo = $"{styleLabel} • {codecLabel} • {pngBytes.Length / 1024.0:0.0} KB";
+        var styleLabel = theme == CardTheme.TattooStencil ? "Stencil Tatuaje" : "Tarjeta Sonora";
+        CardSizeInfo = $"{styleLabel} • {DurationLabel}";
         CardPreview = ImageSource.FromStream(() => new MemoryStream(pngBytes));
     }
 

@@ -13,29 +13,7 @@
             <!-- Standardized Branded Header -->
             <controls:SonoHeaderView
                 SectionBadge="ESTUDIO"
-                Subtitle="Sube o graba hasta 60 segundos para crear tu QR tatuable 29×29 con audio original HD." />
-
-            <!-- Firebase Cloud Vault + Offline Cache Status Banner -->
-            <Border BackgroundColor="{StaticResource BgCard}"
-                    Stroke="{StaticResource BorderSubtle}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 12"
-                    Padding="12,10">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalOptions="Center">
-                    <Label Text="{Binding FirebaseStatusText}"
-                           FontSize="12"
-                           TextColor="{StaticResource TextSecondary}"
-                           LineBreakMode="WordWrap"
-                           VerticalOptions="Center" />
-                    <Button Grid.Column="1"
-                            Text="Supabase"
-                            Style="{StaticResource SecondaryButton}"
-                            Padding="12,6"
-                            FontSize="12"
-                            IsEnabled="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
-                            Command="{Binding ConfigureFirebaseCommand}" />
-                </Grid>
-            </Border>
+                Subtitle="Sube o graba un audio de hasta 60 segundos para crear tu código sonoro." />
 
             <!-- Primary Actions (Upload or Record — hidden while actively recording) -->
             <Grid ColumnDefinitions="*,*"
@@ -299,14 +277,14 @@
                            TextColor="{StaticResource TextSecondary}" />
 
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                        <Button Text="QR Tatuaje 29×29 (HD)"
+                        <Button Text="QR Tatuaje"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#FFFFFF"
                                 TextColor="#0A0A0A"
                                 Command="{Binding SelectVisualStyleCommand}"
                                 CommandParameter="CloudTattooQr" />
                         <Button Grid.Column="1"
-                                Text="QR Sin Nube (Opus)"
+                                Text="QR Directo"
                                 Style="{StaticResource ThemeChipButton}"
                                 BackgroundColor="#162138"
                                 TextColor="#22D3EE"
