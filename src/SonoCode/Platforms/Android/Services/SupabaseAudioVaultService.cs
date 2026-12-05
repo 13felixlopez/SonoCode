@@ -20,10 +20,11 @@ public sealed class SupabaseAudioVaultService : IAudioVaultService
     private const string BucketName = "sonocode";
 
     /// <summary>
-    /// Optional hardcoded defaults (or configure directly inside the app via the "Supabase" button).
+    /// Default Supabase Storage credentials (publishable key; audio is always AES-128-GCM encrypted on-device).
+    /// Users can also override them inside the app via the "Supabase" button.
     /// </summary>
-    public const string DefaultProjectUrl = "";
-    public const string DefaultAnonKey = "";
+    public const string DefaultProjectUrl = "https://hvoncszdqxigscewgpxd.supabase.co";
+    public const string DefaultAnonKey = "sb_publishable_9NLD1MwjlzdyTho9kt8NKA_XKPNoJVF";
 
     private readonly string _vaultDir;
     private readonly HttpClient _http;
